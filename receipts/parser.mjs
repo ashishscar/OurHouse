@@ -190,6 +190,31 @@ function repairInterleavedCountRows(lines,rawEvidence){
   i+=2;
  }
 }
+function repairPriceFirstTableRows(lines,rawEvidence){
+ // A slanted table can put each far-right line amount immediately before
+ // its description and count × unit-price columns in reading order. Use the
+ // printed table headings and repeated exact arithmetic as evidence. Never
+ // borrow an amount already proven by the preceding row.
+ if(!lines.some(line=>/\bArtikal\b.*\bKol\b.*\bCijena\b.*\bIznos\b/i.test(line)))return;
+ const rate=/^(.+\p{L}.*?)\s+(\d{1,3})\s*[x×]\s*(\d+[.,]\d{2})$/iu;
+ const pairs=[];
+ for(let i=0;i<lines.length-1;i++){
+  if(!/^\d+[.,]\d{2}$/.test(lines[i]))continue;
+  const next=lines[i+1].match(rate),previous=lines[i-1]?.match(rate);
+  if(!next||!validName(quantity(next[1]).name)||previous&&
+     Math.abs(num(previous[2])*num(previous[3])-num(lines[i]))<.005)continue;
+  if(Math.abs(num(next[2])*num(next[3])-num(lines[i]))>.005)continue;
+  pairs.push({i,label:next[1],count:next[2],unitPrice:next[3]});
+ }
+ if(pairs.length<3)return;
+ for(const {i,label,count,unitPrice} of pairs){
+  const originalAmount=lines[i],originalRow=lines[i+1];
+  lines[i]=label+' '+originalAmount;
+  lines[i+1]=count+' @ '+unitPrice;
+  rawEvidence[i]=originalAmount+'\n'+originalRow;
+  rawEvidence[i+1]=originalRow;
+ }
+}
 function discountPrice(line){const m=line.match(/(?:-\s*[$₹£€]?\s*(\d+[.,]\d{2})|(\d+[.,]\d{2})\s*-)(?:\s*[A-Z*]{1,3})?\s*$/i);return m?amount(m[1]||m[2]):null;}
 function separateDeposit(line){const priced=splitPrice(line);return priced&&/^\+?\s*(?:(?:bottle\s+)?deposit(?:\s+\d{1,3})?|(?:mw[-\s]*)?pfand(?:\s+\d+[.,]\d{2}\s*(?:EUR|€))?|crv\s+sgl\s+(?:under\s+\d{2,4}z|\d{2,4}z\s+and\s+up))\s*$/i.test(priced.body)?priced.amount:null;}
 function stripDamagedItemCode(name){
@@ -278,6 +303,7 @@ export function parseReceipt(text){
   return repairReconciledRateGlyph(repaired);
  }).filter(Boolean),rows=[];
  const rawEvidence=lines.slice();
+ repairPriceFirstTableRows(lines,rawEvidence);
  if(frenchEuro)repairFrenchSeparatedAmounts(lines,rawEvidence);
  repairInterleavedWeighedRows(lines,rawEvidence);
  repairInterleavedCountRows(lines,rawEvidence);
@@ -383,6 +409,7 @@ export function parseReceipt(text){
   if(/^(?:H?MRJ|RQ|HQ)$/i.test(line))continue;
   if(rows.length&&/^TOTL\s*\[\d+\]\s*Articles?\b/i.test(line))break;
   if(rows.length&&/^(?:sub[\s-]*total|sous[\s-]*total|grand\s*total|total|summe)\s*$/i.test(line.replace(/^[*\s]+/,'')))break;
+  if(rows.length&&/^za\s*platitie?\b/i.test(line))break;
   if(/^final\s+sale\b/i.test(line)){finishRate(undefined,false);pending=null;pendingDraft=null;last=null;beforeDiscount=null;continue;}
   if(/^Pes\S{1,3}\s+[mn]anuelle$/i.test(line))continue;
   const weighedRate=line.match(/^(\d+[.,]{1,2}\d{1,3})\s*(kg|g|lb)\s*[@x×]\s*(\d+[.,]\d{2})(?:\s*[(6t€/]\s*\/?\s*(?:kg|g|lb))?\s*$/i);
@@ -591,7 +618,7 @@ export function auditReceipt(text,items=pantryReceipt(text)){
   }
   if(!purchaseDone&&/^(?:your\s+discount|instant\s+savings)\b/i.test(line)&&p&&!discount)discounts+=Number(p.amount);
   else if(discount&&!purchaseDone&&!/^(?:cash|change|visa|credit|debit|payment|balance|tax|remaining)\b/i.test(line))discounts+=Number(discount);
-  const totalHeading=/^\s*(?:sub[\s-]*total|sous[\s-]*total|grand\s*total|total|totale(?:\s+complessivo)?|summe)\b/i.test(line)||/^\s*TOTL\s*\[\d+\]\s*Articles?\b/i.test(line)||printedReceiptCount(line)?.label==='Articles'||damagedTotalHeading(line);
+  const totalHeading=/^\s*(?:sub[\s-]*total|sous[\s-]*total|grand\s*total|total|totale(?:\s+complessivo)?|summe|za\s*platitie?)\b/i.test(line)||/^\s*TOTL\s*\[\d+\]\s*Articles?\b/i.test(line)||printedReceiptCount(line)?.label==='Articles'||damagedTotalHeading(line);
   if(p&&totalHeading&&!/^total\s+(?:discount|tax|vat|tva)\b/i.test(line)){
    const isSubtotal=/^(?:sub|sous)/i.test(line),amounts=line.match(/\d+[.,]\d{2}/g)||[];
    if(!isSubtotal&&footer.total&&footer.total!==p.amount&&!footer.subtotal)footer.subtotal=footer.total;

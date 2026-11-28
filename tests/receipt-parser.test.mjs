@@ -3,6 +3,36 @@ import assert from 'node:assert/strict';
 import {parseReceipt,parseReceiptFields,pantryReceipt,expenseReceipt,auditReceipt} from '../receipts/parser.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 
+test('a repeated price-first table joins only arithmetically proven rows and stops at payable',()=>{
+ const text=['FICTIONAL MARKET','Artikal Kol Cijena Iznos €',
+  '2,40','OAT DRINK 1 L 1 x 2,40',
+  '3.80','RED LENTILS 500 g 2 x 1,90',
+  '2,99','SUNFLOWER OIL 1 L 1 x 2,99',
+  'ZA PLATITIE 9,19','VISA 9,19'].join('\n');
+ const rows=parseReceipt(text),audit=auditReceipt(text,rows);
+ assert.deepEqual(rows.map(({name,qty,unit,packCount,amount,unitPrice})=>
+  [name,qty,unit,packCount,amount,unitPrice]),[
+  ['OAT DRINK',1,'L',1,'2.40','2.40'],
+  ['RED LENTILS',1000,'g',2,'3.80','1.90'],
+  ['SUNFLOWER OIL',1,'L',1,'2.99','2.99']]);
+ assert.equal(audit.total,'9.19');
+ assert.equal(audit.netSum,'9.19');
+ assert.deepEqual(audit.warnings,[]);
+ assert.match(rows[0].raw,/2,40\nOAT DRINK/);
+});
+
+test('a table amount without matching printed arithmetic is not attached to a product',()=>{
+ const text=['FICTIONAL MARKET','Artikal Kol Cijena Iznos €',
+  '2.40','OAT DRINK 1 L 1 x 2.40',
+  '3.80','RED LENTILS 500 g 2 x 1.90',
+  '6.50','SUNFLOWER OIL 1 L 1 x 2.99',
+  'ZA PLATITIE 12.70'].join('\n');
+ const rows=parseReceipt(text);
+ assert.equal(rows.length,3);
+ assert.equal(rows[2].name,'SUNFLOWER OIL 1 x');
+ assert.equal(rows[2].amount,'2.99');
+});
+
 test('a leading counted rate and a separately priced bottle deposit reconcile without changing stock',()=>{
  const text=['SAMPLE MARKET','EUR','2 X 1.29','SAMPLE BEVERAGE 1x0.5L FL 2.58 A',
   '2 X 0.08','MW-Pfand 0.08 EUR 0.16*A','SAMPLE JALAPENOS 190g 1.29 B','SUMME [4] 4.03'].join('\n');
