@@ -25,6 +25,11 @@ test('verified food types are pantry even when a receipt omits the word snack',(
  for(const label of ['BR 5050 FAMILY','UNKNOWN SWEET&SALTY FAMILY','COLDWTR CLEANER'])assert.notEqual(receiptSection(label),'kitchen',label);
  assert.equal(receiptSection('TAB.L-VAISS.FINISH QUANTUM'),'household');
 });
+test('common spices stay in Pantry and cannot be shortened to a generic powder',()=>{
+ for(const label of ['CUMIN SEEDS','TURMERIC POWDER','ORGANIC CUMIN 200G'])assert.equal(receiptSection(label),'kitchen',label);
+ assert.equal(supportedName('Powder','TURMERIC POWDER'),false);
+ assert.equal(supportedName('Turmeric powder','BRAND TURMERIC POWDER 200G'),true);
+});
 test('Italian VAT columns stay out of names and grounded products can lose a leading brand',()=>{
  const text='DESCRIZIONE IVA PREZZO(€)\nPAGNAN MISTO FRUTTA ELITE C 5,49\nPODERE UOVA M GIALLE SCAT 10 3,90\nPANE AFFETTATO CASERECCIO 4 0,43\nASIAGO BROCCOLI ROSETTA K 4 2,20\nTOTALE COMPLESSIVO 12,02';
  const doc=documentFrom([{lines:text.split('\n'),native:true}],{name:'synthetic-italian.jpg'},{ai:true});
