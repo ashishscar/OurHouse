@@ -98,13 +98,28 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  // Document-level baseline is more stable than the slope of a short amount
  // box when the photo is tilted or warped. It never changes literal OCR text.
  const baseline=Number.isFinite(record.baseline_slope)&&Math.abs(record.baseline_slope)<1?record.baseline_slope:null;
- if(baseline!==null)for(const box of boxes)box.slope=baseline;
+ if(baseline!==null)for(const box of boxes){box.localSlope=box.slope;box.slope=baseline;}
  const anchors=boxes.filter(b=>!b.money&&!fragments.has(b.index)&&Math.abs(b.slope)<1),prices=boxes.filter(b=>b.money);
  if(!anchors.length)return {lines:boxes.map(b=>b.text),observations:[],unmatched:prices.map(b=>b.index),ambiguous:[],assignments:[]};
  const xref=median(anchors.map(a=>a.x-a.width/2)),rows=[];
  for(const a of anchors.slice().sort((a,b)=>projected(a,xref)-projected(b,xref))){
   let best=null;
-  for(let i=0;i<rows.length;i++){const row=rows[i];if(row.members.some(b=>overlap(a,b)>0.15*Math.min(a.width,b.width)))continue;const d=rowDistance(row.rep,a);if(d<0.65&&(!best||d<best.d))best={i,d};}
+  for(let i=0;i<rows.length;i++){
+   const row=rows[i];
+   // A detector may overlap two fragments of the same printed word line.
+   // Relax the overlap only when their own observed baselines agree closely;
+   // a document-wide angle can otherwise merge a department with the next item.
+   if(row.members.some(b=>{
+    const ratio=overlap(a,b)/Math.min(a.width,b.width);
+    if(ratio>0.25)return true;
+    if(ratio<=0.15)return false;
+    const localSlope=b.localSlope??b.slope;
+    const localGap=Math.abs(a.y-b.y-localSlope*(a.x-b.x))/Math.max(1,(a.h+b.h)/2);
+    return localGap>0.25;
+   }))continue;
+   const d=rowDistance(row.rep,a);
+   if(d<0.65&&(!best||d<best.d))best={i,d};
+  }
   if(best){const row=rows[best.i];row.members.push(a);if(a.width>row.rep.width)row.rep=a;}
   else rows.push({rep:a,members:[a],prices:[]});
  }

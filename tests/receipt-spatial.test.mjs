@@ -43,6 +43,21 @@ test('angled receipt columns keep each printed price with its purchase',()=>{
  assert.deepEqual(resolveOrphanPrices(record,result).lines,result.lines);
 });
 
+test('a mildly overlapping pack size stays with its purchase without joining a nearby department',()=>{
+ const row={
+  texts:['600060','TEST RICE','10LB','8.75','600061','TEST FLOUR','10.00'],
+  boxes:[quad(75,100,90,28),quad(230,100,190,28),quad(407,100,80,28),quad(920,100,60,28),quad(75,143,90,28),quad(230,143,250,28),quad(920,143,60,28)],
+  scores:Array(7).fill(.99),
+ };
+ assert.deepEqual(assembleSpatial(row).lines,['600060 TEST RICE 10LB 8.75','600061 TEST FLOUR 10.00']);
+ const heading={
+  texts:['35-BAKERY COMMERCIAL','TEST BREAD','(4006038389781','12.00'],
+  boxes:[quad(500,100,300,36,-.03),quad(740,128,350,36,-.03),quad(500,137,210,36,-.02),quad(1150,137,60,36,-.02)],
+  scores:Array(4).fill(.99),baseline_slope:.035,
+ };
+ assert.deepEqual(assembleSpatial(heading).lines,['35-BAKERY COMMERCIAL','(4006038389781 TEST BREAD 12.00']);
+});
+
 test('an isolated amount cannot be assigned across distant receipt rows',()=>{
  const record={texts:['TEST OATS','$4.25'],boxes:[quad(10,15,100,12),quad(170,80,50,12)],scores:[.98,.98]};
  const result=assembleSpatial(record);
