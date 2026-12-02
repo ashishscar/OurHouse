@@ -177,6 +177,17 @@ test('Pantry and Household use product words rather than substrings, with no for
  for(const name of ['GROCERY','TEST BRAND BLUE','TEST BRAND 12X600','Potting mix','TEST CRFLY CRFTD'])assert.equal(receiptSection(name),'');
 });
 
+test('OCR zero glyphs route stock while printed names and prices stay intact',()=>{
+ const raw='600014 0LIVE 0IL 1L 6.25\n600025 DISH S0AP 6.25\n600083 BLACK 0LIVES 10.00\nTOTAL 22.50';
+ const rows=identifyReceiptItems(parseReceipt(raw),[],raw);
+ assert.deepEqual(rows.map(row=>row.section),['kitchen','household','kitchen']);
+ assert.deepEqual(rows.map(row=>[row.raw,row.amount]),[
+  ['600014 0LIVE 0IL 1L 6.25','6.25'],
+  ['600025 DISH S0AP 6.25','6.25'],
+  ['600083 BLACK 0LIVES 10.00','10.00']]);
+ assert.equal(receiptSection('600000'),'');
+});
+
 test('clear food, drink and household words on mixed-store receipts determine the section',()=>{
  for(const label of ['ROTI CHICKEN','MONSTER VRTY','Mnstr Ultra Paradise','Soft Drink 0range','Sprite Zero','Cocomax Coconut Wtr','0nions Green'])assert.equal(receiptSection(label),'kitchen',label);
  for(const label of ['Bath Tiss Jmbo 202S','Carry Bag Large Ther','FreshCo 2.0 ReuseBag'])assert.equal(receiptSection(label),'household',label);
