@@ -83,6 +83,42 @@ const validRecord=r=>{
  if(!Array.isArray(r.texts)||!Array.isArray(r.boxes)||!Array.isArray(r.scores)||r.texts.length!==r.boxes.length||r.boxes.length!==r.scores.length||r.texts.length>3000)throw Error('Invalid OCR fields');
  for(let i=0;i<r.texts.length;i++){const q=r.boxes[i];if(typeof r.texts[i]!=='string'||!r.texts[i].trim()||!Number.isFinite(r.scores[i])||!Array.isArray(q)||q.length!==4||q.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v))))throw Error('Invalid OCR box');}
 };
+
+// Two printed product stacks can share one photo (for example, a long receipt
+// folded beside itself). Split only when an empty paper gutter separates two
+// overlapping stacks of distinct, increasing printed item numbers. Numeric
+// price or quantity columns alone cannot satisfy that evidence.
+export function detectReceiptColumnGutter(record){
+ validRecord(record);
+ const spans=[],anchors=[];
+ for(let i=0;i<record.texts.length;i++){
+  const q=record.boxes[i],left=Math.min(...q.map(p=>p[0])),right=Math.max(...q.map(p=>p[0]));
+  spans.push({left,right});
+  const match=record.texts[i].match(/^\s*(\d{1,3})(?:\s*[.>,]\s*|\s+)(.*)/);
+  if(!match||!/[A-Za-z]{4}/.test(match[2])||/^for\b/i.test(match[2]))continue;
+  anchors.push({left,right,y:q.reduce((sum,p)=>sum+p[1],0)/4,number:Number(match[1])});
+ }
+ if(anchors.length<10)return null;
+ const sorted=spans.slice().sort((a,b)=>a.left-b.left),merged=[];
+ for(const span of sorted){const previous=merged.at(-1);if(previous&&span.left<=previous.right)previous.right=Math.max(previous.right,span.right);else merged.push({...span});}
+ const occupied=Math.max(...spans.map(span=>span.right))-sorted[0].left;
+ const gaps=[];for(let i=1;i<merged.length;i++)gaps.push({width:merged[i].left-merged[i-1].right,x:(merged[i].left+merged[i-1].right)/2});
+ gaps.sort((a,b)=>b.width-a.width);
+ for(const gap of gaps){
+  if(gap.width<Math.max(24,occupied*.08))break;
+  const left=anchors.filter(a=>a.right<gap.x),right=anchors.filter(a=>a.left>gap.x);
+  if(left.length<5||right.length<5||new Set(left.map(a=>a.number)).size<5||new Set(right.map(a=>a.number)).size<5)continue;
+  const ascending=list=>{const numbers=list.slice().sort((a,b)=>a.y-b.y).map(a=>a.number);return numbers.slice(1).filter((n,i)=>n>numbers[i]).length/(numbers.length-1)>=.7;};
+  if(!ascending(left)||!ascending(right))continue;
+  if(median(left.map(a=>a.number))>=median(right.map(a=>a.number)))continue;
+  const range=list=>[Math.min(...list.map(a=>a.y)),Math.max(...list.map(a=>a.y))],a=range(left),b=range(right);
+  const shared=Math.max(0,Math.min(a[1],b[1])-Math.max(a[0],b[0]));
+  if(shared<Math.min(a[1]-a[0],b[1]-b[0])*.25)continue;
+  return {x:gap.x,width:gap.width,leftAnchors:left.length,rightAnchors:right.length,
+   leftBoxes:spans.filter(span=>span.right<gap.x).length,rightBoxes:spans.filter(span=>span.left>gap.x).length};
+ }
+ return null;
+}
 export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  validRecord(record);if(!(threshold>0)||!Number.isFinite(threshold)||margin<0||!Number.isFinite(margin))throw Error('Invalid spatial thresholds');
  const boxes=record.texts.map((text,i)=>normBox(i,text,record.boxes[i],record.scores[i]));
