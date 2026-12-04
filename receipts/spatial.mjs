@@ -249,3 +249,22 @@ export function resolveOrphanPrices(record,assembly){
  }
  return {lines:lines.filter(Boolean),resolved,remaining_ambiguous:assembly.ambiguous.length-resolved.length};
 }
+
+// Keep each printed strip in its own reading order and price column. A whole
+// photo can contain two receipt strips side by side, while a normal item table
+// must continue through the single-column path.
+export function assembleReceiptColumns(record,options){
+ const gutter=detectReceiptColumnGutter(record);
+ if(!gutter){const assembly=assembleSpatial(record,options),resolved=resolveOrphanPrices(record,assembly);return {lines:resolved.lines,gutter:null,columns:[{assembly,resolved}]};}
+ const columns=[];
+ for(const side of ['left','right']){
+  const ids=record.boxes.flatMap((quad,index)=>{
+   const xs=quad.map(point=>point[0]);
+   return side==='left'&&Math.max(...xs)<gutter.x||side==='right'&&Math.min(...xs)>gutter.x?[index]:[];
+  });
+  const part={...record,texts:ids.map(index=>record.texts[index]),boxes:ids.map(index=>record.boxes[index]),scores:ids.map(index=>record.scores[index])};
+  const assembly=assembleSpatial(part,options),resolved=resolveOrphanPrices(part,assembly);
+  columns.push({side,ids,assembly,resolved});
+ }
+ return {lines:columns.flatMap(column=>column.resolved.lines),gutter,columns};
+}

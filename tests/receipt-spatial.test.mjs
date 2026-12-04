@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assembleSpatial,assembleTabular,detectReceiptColumnGutter,resolveOrphanPrices} from '../receipts/spatial.mjs';
+import {assembleReceiptColumns,assembleSpatial,assembleTabular,detectReceiptColumnGutter,resolveOrphanPrices} from '../receipts/spatial.mjs';
 import {documentFrom} from '../receipts/document.mjs';
+import {parseReceipt} from '../receipts/parser.mjs';
 
 const quad=(x,y,w,h,slope=0)=>[[x,y],[x+w,y+slope*w],[x+w,y+slope*w+h],[x,y+h]];
 
@@ -18,10 +19,16 @@ test('two numbered product stacks split at an empty gutter, not at a price colum
  assert.equal(gutter.rightAnchors,6);
  assert.equal(gutter.leftBoxes,12);
  assert.equal(gutter.rightBoxes,12);
+ const assembled=assembleReceiptColumns(record);
+ assert.equal(assembled.columns.length,2);
+ assert.equal(parseReceipt(assembled.lines.join('\n')).length,12);
+ assert.match(assembled.lines[0],/^1\. TEST LEFT ITEM 1 1\.00$/);
+ assert.match(assembled.lines.at(-1),/^12\. TEST RIGHT ITEM 12 2\.00$/);
  const scaled={...record,boxes:record.boxes.map(q=>q.map(([x,y])=>[x/3,y/3]))};
  assert.ok(detectReceiptColumnGutter(scaled));
  const single={texts:entries.filter((_,i)=>i%4<2).map(e=>e[0]),boxes:entries.filter((_,i)=>i%4<2).map(([,x,y,w])=>quad(x,y,w,15)),scores:Array(12).fill(.98)};
  assert.equal(detectReceiptColumnGutter(single),null);
+ assert.equal(assembleReceiptColumns(single).columns.length,1);
  const scrambled={...record,texts:record.texts.map((text,i)=>i%4===2?`${30-i/4}. TEST RIGHT ITEM`:text)};
  assert.equal(detectReceiptColumnGutter(scrambled),null);
 });

@@ -3,6 +3,21 @@ import assert from 'node:assert/strict';
 import {parseReceipt,parseReceiptFields,pantryReceipt,expenseReceipt,auditReceipt} from '../receipts/parser.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 
+test('numbered receipt positions remain in evidence but not pantry names',()=>{
+ const rows=parseReceipt('1. > SPLIT CASHEWS 500G\n9.99\n2. MILK 1.5L 3.49');
+ assert.deepEqual(rows.map(row=>row.name),['SPLIT CASHEWS','MILK']);
+ assert.deepEqual(rows.map(row=>row.amount),['9.99','3.49']);
+ assert.equal(rows[0].qty,500);
+ assert.equal(rows[1].qty,1.5);
+ assert.match(rows[0].raw,/^1\. > SPLIT CASHEWS/);
+});
+
+test('numbered product takes a barcode line total but never a count rate',()=>{
+ const items=parseReceipt('23. CEREAL 200G\n9551234567890 4.99\n24. YOGURT 500G\n955000002 2 x 2.60\n25. MILK 1L 3.50');
+ assert.deepEqual(items.map(item=>[item.name,item.amount]),[['CEREAL','4.99'],['MILK','3.50']]);
+ assert.match(items[0].raw,/9551234567890 4\.99/);
+});
+
 test('a repeated price-first table joins only arithmetically proven rows and stops at payable',()=>{
  const text=['FICTIONAL MARKET','Artikal Kol Cijena Iznos €',
   '2,40','OAT DRINK 1 L 1 x 2,40',
