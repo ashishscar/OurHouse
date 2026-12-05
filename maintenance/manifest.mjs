@@ -1,3 +1,3 @@
 // Public build fingerprints; no household data.
 export const release=44;
-export const assets=[{"code":"RECIPE_ASSET","path":"/roomio-recipes.js","hash":"dde72c58f99c4cc3b6fa8232426788dd00cfc286421cb41c5da7cdfee80e3ba2"},{"code":"RECEIPT_ASSET","path":"/ourhouse-receipts.js","hash":"b3a22f1475b407d00bd2d0aa74217483c35499a49920ccf759e34e8a2a3dce7e"},{"code":"INTERFACE_ASSET","path":"/family.js","hash":"90e8e197855dc88b9a21e3b50410b5db8ccc2b15d048c72ed5c56b78166c8fa7"}];
+export const assets=[{"code":"RECIPE_ASSET","path":"/roomio-recipes.js","hash":"dde72c58f99c4cc3b6fa8232426788dd00cfc286421cb41c5da7cdfee80e3ba2"},{"code":"RECEIPT_ASSET","path":"/ourhouse-receipts.js","hash":"20d091fc9ae062dcd36d5360dc6177c02d5a545a893bd7b8b485e6c42e990fe7"},{"code":"INTERFACE_ASSET","path":"/family.js","hash":"90e8e197855dc88b9a21e3b50410b5db8ccc2b15d048c72ed5c56b78166c8fa7"}];

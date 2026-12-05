@@ -67,15 +67,15 @@ export function receiptSection(label){
  // OCR can confuse O with zero inside a word. Use a classification-only copy;
  // the item's printed name, amount and quantity retain their source evidence.
  label=String(label||'').replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O');
- const expanded=words(label).join(' '),folded=expanded.normalize('NFD').replace(/\p{M}/gu,'');return household.test(label)||household.test(expanded)||/\bTAB\.?L[-\s]?VAISS|\bESSUIE[-\s]?TOUT\b|\bDEMAK\s*UP\s+DISQ\b/i.test(label)?'household':food.test(label)||food.test(expanded)||groundedFoodTypes.test(expanded)||frenchFood.test(folded)||frenchStaples.test(folded)||verifiedFrenchChocolate.test(label)||germanFood.test(label)||italianFood.test(label)||/\beggplants?\b/i.test(expanded)||/\btom\s+(?:diced|crushed|whole)\b|\b5050\b.*\bsweet\b.*\bsalty\b|\b(?:coke\s+diet|diet\s+coke)\b/i.test(expanded)?'kitchen':'';
+ const expanded=words(label).join(' '),folded=expanded.normalize('NFD').replace(/\p{M}/gu,'');return household.test(label)||household.test(expanded)||/\bTAB\.?L[-\s]?VAISS|\bESSUIE[-\s]?TOUT\b|\bDEMAK\s*UP\s+DISQ\b|\bLITI[EÈ]RE\b|\b(?:CAT|DOG|PET)\s+FOOD\b|\bP\s*\/\s*(?:CHAT|CHIEN)\b/i.test(label)?'household':food.test(label)||food.test(expanded)||groundedFoodTypes.test(expanded)||frenchFood.test(folded)||frenchStaples.test(folded)||verifiedFrenchChocolate.test(label)||germanFood.test(label)||italianFood.test(label)||/\beggplants?\b/i.test(expanded)||/\btom\s+(?:diced|crushed|whole)\b|\b5050\b.*\bsweet\b.*\bsalty\b|\b(?:coke\s+diet|diet\s+coke)\b/i.test(expanded)?'kitchen':'';
 }
 // The abbreviated Beretta Praga sandwich is verified as a ham product by its
 // retailer listing: https://www.coopshop.it/product/tramezzino-praga-beretta140g
-const excludedFood=/\b(?:meat|beef|pork|chicken|drumsticks?|fish|seafood|shrimp|bacon|ham|sausage|beer|lager|wine|vodka|whisky|whiskey|coors\s+light|thon|thunfisch|(?:brat)?herings?\w*|poisson|poulet|poule|jambon|porc|agneau|canard|saucisson|viande|sardines?|maquereaux?|boeuf|bœuf|vins?|champagnes?|cr[eé]mant|ci[do]re(?:bret)?|salam[i1]|schinkenw\S*|h[aä]hnchen\S*|pollo|suino|ga[mn]beretti|baccal[aà]|bresaola|mortad(?:ella)?|prosciutto|prosc\.?|salmone|luganeghe|birra|neipa|(?:double\s+)?ipa)\b|\b(?:FLTS?\s+DE\s+MAQ\b|AOC\s+RG\b)|\bsteak\s+hach[eé](?!\p{L})|\bberetta\s+tram\.?\s*praga\b/iu;
+const excludedFood=/\b(?:meat|beef|pork|chicken|drumsticks?|fish|seafood|shrimp|bacon|ham|sausage|beer|lager|wine|vodka|whisky|whiskey|coors\s+light|thon|thunfisch|(?:brat)?herings?\w*|poisson|poulet|poule|jambon|jamb\.|porc|agneau|canard|saucisson|viande|sardines?|maquereaux?|boeuf|bœuf|vins?|champagnes?|cr[eé]mant|ci[do]re(?:bret)?|salam[i1]|schinkenw\S*|h[aä]hnchen\S*|pollo|suino|ga[mn]beretti|baccal[aà]|bresaola|mortad(?:ella)?|prosciutto|prosc\.?|salmone|luganeghe|birra|neipa|(?:double\s+)?ipa)\b|\b(?:FLTS?\s+DE\s+MAQ\b|AOC\s+RG\b)|\bsteak\s+hach[eé](?!\p{L})|\bberetta\s+tram\.?\s*praga\b/iu;
 const frenchExcluded=/\b(?:crabe|saumo[n]?)\b/i;
 // An OCR label cannot establish whether a ripened cheese uses animal rennet.
 // Paneer is acid-set; otherwise leave cheese products unassigned for review.
-const uncertainRennet=/\b(?:cheese|fromage|from\.?past|morbier|fourme|brie|camembert|camem\w*|limburger\w*|gruy[eè]re|gouda|cheddar|parmesan|feta|emmental|k[aä]se\w*|kaese\w*|padano|asiago|mozzarella|mozzarelle|robiola)\b/i;
+const uncertainRennet=/\b(?:cheese|fromage|from\.?past|f\.?frais\b|st\s+moret|morbier|fourme|brie|camembert|camem\w*|limburger\w*|gruy[eè]re|gouda|cheddar|parmesan|feta|emmental|k[aä]se\w*|kaese\w*|padano|asiago|mozzarella|mozzarelle|robiola)\b/i;
 // A gift card is a purchased expense but never stock, even at a grocery store.
 const nonStock=/\b(?:e?gift\s*cards?|doordash\s*\d+\s*x\s*\d+)\b/i;
 export function supportedName(proposed,receiptName){
@@ -308,7 +308,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   const vegetarianPasta=/\b(?:tortellini|ravioli)\b.*\b(?:ricott|epin|spinach|fromage|cheese)/i.test(receiptName)&&!excludedFood.test(receiptName);
   const buckwheatGalette=/\b\d*galet\w*\b.*\bsarrasin\b/i.test(receiptName);
   const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||frenchExcluded.test(receiptName)||germanMeat.test(receiptName))&&!plantBasedSeasoning||excludedEggs.test(receiptName)||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName);
-  const rennetReview=uncertainRennet.test(receiptName)&&!/\b(?:paneer|vegan|plant.based|vegetarian|microbial\s+rennet)\b/i.test(receiptName);
+  const rennetReview=uncertainRennet.test(receiptName.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O'))&&!/\b(?:paneer|vegan|plant.based|vegetarian|microbial\s+rennet)\b/i.test(receiptName);
   const dessertReview=/\bmousse\b/i.test(receiptName)&&!/\b(?:vegan|plant.based|vegetarian)\b/i.test(receiptName);
   const section=excluded||rennetReview||dessertReview?'':clear||verified?.section||(vegetarianPasta?'kitchen':'')||(['kitchen','household'].includes(row.department)?row.department:'')||(sections.length===1?sections[0]:'');
   const ingredientWarning=rennetReview?'Check whether this cheese contains animal rennet before adding it to a vegetarian pantry.':dessertReview?'Check the ingredients of this mousse before adding it to a vegetarian pantry.':'';

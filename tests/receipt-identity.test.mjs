@@ -55,6 +55,20 @@ test('French fish and meat labels remain excluded while vegetarian labels can en
  assert.equal(qualifiedReceiptName('Legumes','TEST BOUILL LEGUMES'),'Bouill Legumes');
  assert.equal(qualifiedReceiptName('Bouill','TEST BOUILL LEGUMES'),'');
 });
+test('French pet supplies and desserts are routed by their printed department',()=>{
+ const text='EXAMPLE MARKET\nCHIEN-CHAT\nEMINC.P/CHAT ADUL.4 10,44 €\n1 X 10,44 EUR\nCONSERVES DE POISSON\nFILET SARDINE 1,69 €\n1 X 1,69 EUR\nDESSERTS TOUT PRETS\nCOUPEL.POM.NAT.SS 2,98 €\n1 X 2,98 EUR\nLITIERE\nTRANQUILLE LITIERE 4,94 €\n1 X 4,94 EUR\nPAIN DE MIE (LS)\nPAIN MIE 2,05 €\n1 X 2,05 EUR\nVIENNOISERIE INDUSTRIELLE\nPAIN LAIT X12 3,02 €\n1 X 3,02 EUR';
+ const rows=identifyReceiptItems(parseReceipt(text),[],text);
+ assert.deepEqual(rows.map(row=>[row.section,!!row.excludedFromPantry]),[['household',false],['',true],['kitchen',false],['household',false],['kitchen',false],['kitchen',false]]);
+ assert.equal(receiptSection('EMINC.P/CHAT ADUL.4'),'household');
+ assert.equal(receiptSection('CAT FOOD 12X85G'),'household');
+});
+test('abbreviated ham is excluded and OCR zero in cheese name stays for rennet review',()=>{
+ const text='EXAMPLE MARKET\nJAMB.SUP 140G 7,28 €\n2 X 3,64 EUR\nM0ZZARELLA 125G 6,25 €\n5 X 1,25 EUR\nF.FRAIS 500G 3,64 €\n2 X 1,82 EUR';
+ const rows=identifyReceiptItems(parseReceipt(text),[],text);
+ assert.equal(rows[0].excludedFromPantry,true);
+ for(const row of rows.slice(1)){assert.equal(row.section,'');assert.match(row.warning,/animal rennet/);}
+ assert.equal(rows[1].receiptName,'M0ZZARELLA');
+});
 test('verified abbreviated French chocolate is food while mackerel and red wine stay excluded',()=>{
  const rows=['EXCEL.NOIR FRAMBOI','75BDX AOC RG BLAIS','FLTS DE MAQ. VB-AR','AOC UNKNOWN','EXCEL UNKNOWN'].map((name,index)=>({name,raw:name+' '+(index+1)+'.00 EUR',amount:(index+1)+'.00',qty:1,unit:'pcs'}));
  const named=identifyReceiptItems(rows,[],'EXAMPLE MARKET');
