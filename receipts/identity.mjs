@@ -55,19 +55,23 @@ const verifiedFrenchChocolate=/\bEXCEL(?:LENCE)?[.\s]+NOIR[.\s]+FRAMBOI\w*/i;
 // Product words in German, including common compound endings and OCR's oe/ae
 // transliterations. These suggest a section; they never repair the transcript.
 const germanFood=/\b(?:[o0]liven[oö0]l|hon[i1l]g|hummus|m[oö]hren|apfel|ananas|z[i1]mtschnecke|haferflocken|apfelsaft|kerrygold\s+gesalzen|sonn\w*blum\w*n(?:oel|öl)|erda?e?pfel|kartoffel\w*|naturjogh\w*|joghurt\w*|bananen?|(?:[a-z]{1,2})?knoblauch|jalapenos?|silberz[wvu]iebeln|maisk(?:oelbchen|ölbchen)|ge(?:w|v)u?erz\w*|(?:frisch|fri[.]|voll|homo)?milch|butter(?:mild|sauer|gesalzen|ungesalzen)\w*|\w+brot|marmelade|zucker|mehl|reis)\b/i;
-const germanMeat=/\b(?:hackfleisch|rindfleisch|schweinefleisch|gefl[uü]gel|wurst|speck)\b/i;
+const germanGroceries=/\b(?:[nm]ougat[-\s]*creme|schoko(?:lade|liebe|creme)\w*|k[uü]e?mm?el|kr[aä]eutertee\w*|\w*broe?tchen|feldsalat|paprika|zucchini|gurken?|champignons?|kopfsalat|\w*radieschen|pastinaken(?:\d+g)?|[wv]eisskraut|karotten|moehren)\b/i;
+// Netto identifies Lyoner as a sausage, including in 125 g packs.
+// https://www.netto-online.de/lutz-lyoner-125-g-10er-pack/p-2724903000
+const germanMeat=/\b(?:hackfleisch|rindfleisch|schweinefleisch|gefl[uü]gel|wurst|speck|\w*lyoner\w*)\b/i;
 // The maker lists gelatin in this exact product. The till label alone cannot
 // reveal that ingredient, so keep this verified product out of vegetarian stock.
 // https://www.haribo.com/de-de/produkte/maoam/kracher
 const verifiedGelatinProduct=/\b(?:haribo\s+)?maoam\s+kracher\b/i;
 const italianFood=/\b(?:uova|pane|panettone|peperoni|broccoli|tortelli|zucca|polenta|clementine|kiwi|datteri|avena|patatine|pancake|nocciole|marroni|asparagi|olive|yog\w*|succo|infus[oi]|sesamo|arachidi|cacahuetes|frut[ti]a|porcino|bauletto|cereali|piselli|carotine)\b/i;
 const groundedFoodTypes=/\b(?:artichokes?|blueberr(?:y|ies)|kombucha|hibiscus)\b/i;
-const excludedEggs=/\b(?:eggs?|eggnog|[o0]eufs?)\b/i;
+const excludedEggs=/\b(?:eggs?|eggnog|[o0]eufs?|eier)\b/i;
 export function receiptSection(label){
  // OCR can confuse O with zero inside a word. Use a classification-only copy;
  // the item's printed name, amount and quantity retain their source evidence.
- label=String(label||'').replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O');
- const expanded=words(label).join(' '),folded=expanded.normalize('NFD').replace(/\p{M}/gu,'');return household.test(label)||household.test(expanded)||/\bTAB\.?L[-\s]?VAISS|\bESSUIE[-\s]?TOUT\b|\bDEMAK\s*UP\s+DISQ\b|\bLITI[EÈ]RE\b|\b(?:CAT|DOG|PET)\s+FOOD\b|\bP\s*\/\s*(?:CHAT|CHIEN)\b/i.test(label)?'household':food.test(label)||food.test(expanded)||groundedFoodTypes.test(expanded)||frenchFood.test(folded)||frenchStaples.test(folded)||verifiedFrenchChocolate.test(label)||germanFood.test(label)||italianFood.test(label)||/\beggplants?\b/i.test(expanded)||/\btom\s+(?:diced|crushed|whole)\b|\b5050\b.*\bsweet\b.*\bsalty\b|\b(?:coke\s+diet|diet\s+coke)\b/i.test(expanded)?'kitchen':'';
+ const literal=String(label||'');
+ label=literal.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O');
+ const expanded=words(label).join(' '),folded=expanded.normalize('NFD').replace(/\p{M}/gu,'');return household.test(label)||household.test(expanded)||/\bTAB\.?L[-\s]?VAISS|\bESSUIE[-\s]?TOUT\b|\bDEMAK\s*UP\s+DISQ\b|\bLITI[EÈ]RE\b|\b(?:CAT|DOG|PET)\s+FOOD\b|\bP\s*\/\s*(?:CHAT|CHIEN)\b/i.test(label)?'household':food.test(label)||food.test(expanded)||groundedFoodTypes.test(expanded)||frenchFood.test(folded)||frenchStaples.test(folded)||verifiedFrenchChocolate.test(label)||germanFood.test(label)||germanGroceries.test(label)||germanGroceries.test(literal)||italianFood.test(label)||/\beggplants?\b/i.test(expanded)||/\btom\s+(?:diced|crushed|whole)\b|\b5050\b.*\bsweet\b.*\bsalty\b|\b(?:coke\s+diet|diet\s+coke)\b/i.test(expanded)?'kitchen':'';
 }
 // The abbreviated Beretta Praga sandwich is verified as a ham product by its
 // retailer listing: https://www.coopshop.it/product/tramezzino-praga-beretta140g
@@ -75,7 +79,7 @@ const excludedFood=/\b(?:meat|beef|pork|chicken|drumsticks?|fish|seafood|shrimp|
 const frenchExcluded=/\b(?:crabe|saumo[n]?)\b/i;
 // An OCR label cannot establish whether a ripened cheese uses animal rennet.
 // Paneer is acid-set; otherwise leave cheese products unassigned for review.
-const uncertainRennet=/\b(?:cheese|fromage|from\.?past|f\.?frais\b|st\s+moret|morbier|fourme|brie|camembert|camem\w*|limburger\w*|gruy[eè]re|gouda|cheddar|parmesan|feta|emmental|k[aä]se\w*|kaese\w*|padano|asiago|mozzarella|mozzarelle|robiola)\b/i;
+const uncertainRennet=/\b(?:cheese|fromage|from\.?past|f\.?frais\b|st\s+moret|morbier|fourme|brie|camembert|camem\w*|limburger\w*|gruy[eè]re|gouda|cheddar|parmesan|feta|emmental|k[aä]se\w*|kaese\w*|padano|asiago|mozzarel[1l]a|mozzarelle|robiola)\b/i;
 // A gift card is a purchased expense but never stock, even at a grocery store.
 const nonStock=/\b(?:e?gift\s*cards?|doordash\s*\d+\s*x\s*\d+)\b/i;
 export function supportedName(proposed,receiptName){

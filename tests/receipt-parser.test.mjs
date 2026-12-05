@@ -262,6 +262,20 @@ test('German food, meat, and rennet-uncertain cheese receive conservative sectio
  assert.deepEqual(doc.items.map(row=>Boolean(row.excludedFromPantry)),[false,false,true,true,true,false]);
 });
 
+test('conflicting leading size and standalone German discount notice require stock review without changing prices',()=>{
+ const milk=parseReceiptFields({label:'6L TEST FRISCHMILCH 1L',amount:'1.90',quantityLine:'2 X 0.95'});
+ assert.deepEqual([milk.amount,milk.packCount,milk.qty,milk.unit],['1.90',2,2,'L']);
+ assert.equal(milk.measurementConflict,true);
+ assert.equal(milk.quantityKnown,false);
+ const text=['MUSTER MARKT','6L TEST FRISCHMILCH 1L 1.90 B','-0.10','Preisaenderung','GURKEN 0.77 B','SUMME 2.57'].join('\n');
+ const rows=parseReceipt(text);
+ assert.equal(rows.length,2);
+ assert.deepEqual(rows.map(row=>[row.amount,row.qty,row.unit]),[['1.90',1,'L'],['0.77',1,'pcs']]);
+ assert.equal(rows[0].quantityKnown,false);
+ assert.match(rows[0].warning,/Two different package sizes/);
+ assert.equal(rows[1].name,'GURKEN');
+});
+
 test('German compound food names route to pantry while meat and verified gelatin candy stay out',()=>{
  const lines=['MUSTER MARKT','SONNBLUMENOEL 1L 1,89','ERDAEPFEL 2KG 2,29','NATURJOGH. 500G 0,89',
   'BANANEN LOSE 0,85','KNOBLAUCH 150G 1,49','BUTTERMILDGESAUERT250G 1,15','WELTMEISTERBROT 750G 1,99',

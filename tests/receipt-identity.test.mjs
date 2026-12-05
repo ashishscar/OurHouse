@@ -10,6 +10,15 @@ test('German produce is pantry food while fish is excluded and ripened cheese ne
  assert.deepEqual(rows.map(row=>Boolean(row.excludedFromPantry)),[false,false,false,false,false,true,true,false]);
  assert.match(rows.at(-1).warning,/animal rennet/);
 });
+test('German grocery nouns route food while eggs, sausage and uncertain cheese stay out of Pantry',()=>{
+ const labels=['Nuss-Mougat-Creme 400G','Schokoliebe 100G','KRAEUTERTEE MINZ-MIX 50G','BO Schnittbroetchen 1ST','BIO Feldsalat 100G','Paprika rot 500G','Zucchini lose','Champignon weiss 400G','Karotten/Moehren lose','BIO Pastinaken500G','Paprikalyoner 125G','VL Eier FH 10ST','M.I. Mozzarel1a 125G'];
+ const items=identifyReceiptItems(labels.map(name=>({name,raw:name+' 1,00',amount:'1.00',qty:1,unit:'pcs'})),[],'MUSTER MARKT');
+ assert.deepEqual(items.map(item=>[item.section,!!item.excludedFromPantry]),[
+  ...Array(10).fill(['kitchen',false]),['',true],['',true],['',false]
+ ]);
+ assert.match(items.at(-1).warning,/animal rennet/);
+ assert.equal(receiptSection('Paprika hand soap'),'household');
+});
 test('French product terms classify food and exclude explicit fish, crab and eggs',()=>{
  const names=['HLE OLIV BL0','JUS GRENADE 1L','MARRONS PERIGORD','CHX DE BRUXELLES','MINI-BOTTE ASPERGE',
   'DELIO SALADE CRABE','BIO FILET DE SAUMO','12 0EUFS FRAIS B20','ORKNEY CHEDDAR 200','DLL MEL NO1'];
