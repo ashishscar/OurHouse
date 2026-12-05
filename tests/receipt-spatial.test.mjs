@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {assembleReceiptColumns,assembleSpatial,assembleTabular,detectReceiptColumnGutter,resolveOrphanPrices} from '../receipts/spatial.mjs';
+import {assembleReceiptColumns,assembleSpatial,assembleTabular,detectReceiptColumnGutter,numberedReceiptProducts,resolveOrphanPrices} from '../receipts/spatial.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 import {parseReceipt} from '../receipts/parser.mjs';
 
@@ -24,6 +24,10 @@ test('two numbered product stacks split at an empty gutter, not at a price colum
  assert.equal(parseReceipt(assembled.lines.join('\n')).length,12);
  assert.match(assembled.lines[0],/^1\. TEST LEFT ITEM 1 1\.00$/);
  assert.match(assembled.lines.at(-1),/^12\. TEST RIGHT ITEM 12 2\.00$/);
+ const numbered=numberedReceiptProducts(record);
+ assert.deepEqual(numbered.rows.map(row=>[row.position,row.amount]),Array.from({length:12},(_,i)=>[i+1,i<6?'1.00':'2.00']));
+ const tilted={...record,baseline_slope:.13,boxes:entries.map(([,x,y,w])=>quad(x,y+.13*x,w,15,.13))};
+ assert.deepEqual(numberedReceiptProducts(tilted).rows.map(row=>[row.position,row.amount]),numbered.rows.map(row=>[row.position,row.amount]));
  const scaled={...record,boxes:record.boxes.map(q=>q.map(([x,y])=>[x/3,y/3]))};
  assert.ok(detectReceiptColumnGutter(scaled));
  const single={texts:entries.filter((_,i)=>i%4<2).map(e=>e[0]),boxes:entries.filter((_,i)=>i%4<2).map(([,x,y,w])=>quad(x,y,w,15)),scores:Array(12).fill(.98)};
@@ -31,6 +35,28 @@ test('two numbered product stacks split at an empty gutter, not at a price colum
  assert.equal(assembleReceiptColumns(single).columns.length,1);
  const scrambled={...record,texts:record.texts.map((text,i)=>i%4===2?`${30-i/4}. TEST RIGHT ITEM`:text)};
  assert.equal(detectReceiptColumnGutter(scrambled),null);
+});
+
+test('numbered strips keep missing prices unresolved and attach barcode-row amounts once',()=>{
+ const entries=[];
+ for(let i=0;i<6;i++){
+  const y=20+i*50;
+  entries.push([`${i+1}. SAMPLE LEFT ${i+1}`,20,y,150],['1.00',210,y+24,45]);
+  entries.push([`${i+7}. SAMPLE RIGHT ${i+7}`,520,y,170]);
+  if(i!==2)entries.push(['2.00',750,y+24,45]);
+ }
+ // A damaged separator in the amount column is retained as evidence, not
+ // turned into an invented decimal purchase amount.
+ entries.push(['2 00',750,20+2*50+24,45]);
+ entries.push(['2 x 1.00',640,20+2*50+25,65]);
+ const record={texts:entries.map(e=>e[0]),boxes:entries.map(([,x,y,w])=>quad(x,y,w,15)),scores:entries.map(e=>e[0]==='2.00'&&e[2]===(20+4*50+24) ? .81 : .98)};
+ const result=numberedReceiptProducts(record);
+ assert.equal(result.rows.length,12);
+ assert.deepEqual(result.rows.filter(row=>row.position>=7).map(row=>row.amount),['2.00','2.00',null,'2.00','2.00','2.00']);
+ assert.deepEqual(result.rows.find(row=>row.position===9).warnings,['amount-not-read','rate-unconfirmed']);
+ assert.equal(result.rows.find(row=>row.position===9).unconfirmedRateText,'2 x 1.00');
+ assert.deepEqual(result.rows.find(row=>row.position===11).warnings,['low-confidence-amount']);
+ assert.equal(result.rows.filter(row=>row.evidence.amount!==null).length,11);
 });
 
 test('four-column order uses line totals and purchased counts across categories',()=>{
