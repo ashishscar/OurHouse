@@ -45,18 +45,21 @@ test('numbered strips keep missing prices unresolved and attach barcode-row amou
   entries.push([`${i+7}. SAMPLE RIGHT ${i+7}`,520,y,170]);
   if(i!==2)entries.push(['2.00',750,y+24,45]);
  }
- // A damaged separator in the amount column is retained as evidence, not
- // turned into an invented decimal purchase amount.
+ // A faded decimal is normalized only in the established amount column,
+ // with the literal OCR reading and a review warning retained.
  entries.push(['2 00',750,20+2*50+24,45]);
  entries.push(['2 x 1.00',640,20+2*50+25,65]);
  const record={texts:entries.map(e=>e[0]),boxes:entries.map(([,x,y,w])=>quad(x,y,w,15)),scores:entries.map(e=>e[0]==='2.00'&&e[2]===(20+4*50+24) ? .81 : .98)};
  const result=numberedReceiptProducts(record);
  assert.equal(result.rows.length,12);
- assert.deepEqual(result.rows.filter(row=>row.position>=7).map(row=>row.amount),['2.00','2.00',null,'2.00','2.00','2.00']);
- assert.deepEqual(result.rows.find(row=>row.position===9).warnings,['amount-not-read','rate-unconfirmed']);
- assert.equal(result.rows.find(row=>row.position===9).unconfirmedRateText,'2 x 1.00');
+ assert.deepEqual(result.rows.filter(row=>row.position>=7).map(row=>row.amount),['2.00','2.00','2.00','2.00','2.00','2.00']);
+ assert.deepEqual(result.rows.find(row=>row.position===9).warnings,['decimal-point-unread']);
+ assert.equal(result.rows.find(row=>row.position===9).amountText,'2 00');
+ assert.equal(result.rows.find(row=>row.position===9).count,2);
  assert.deepEqual(result.rows.find(row=>row.position===11).warnings,['low-confidence-amount']);
- assert.equal(result.rows.filter(row=>row.evidence.amount!==null).length,11);
+ assert.equal(result.rows.filter(row=>row.evidence.amount!==null).length,12);
+ const uncertain={...record,scores:record.scores.map((score,index)=>record.texts[index]==='2 00'?.75:score)};
+ assert.deepEqual(numberedReceiptProducts(uncertain).rows.find(row=>row.position===9).warnings,['amount-not-read','rate-unconfirmed']);
 });
 
 test('four-column order uses line totals and purchased counts across categories',()=>{

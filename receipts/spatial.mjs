@@ -271,7 +271,11 @@ export function numberedReceiptProducts(record,gutter=detectReceiptColumnGutter(
   const xs=amounts.map(box=>box.x).sort((a,b)=>a-b);
   const priceX=xs[Math.floor(xs.length*.7)];
   const medianHeight=median(subset.map(box=>box.h));
-  const priced=amounts.filter(box=>Math.abs(box.x-priceX)<=Math.max(3*medianHeight,medianHeight+20)).sort((a,b)=>a.rowY-b.rowY);
+  // Faint thermal decimal points can disappear while both money digits stay
+  // clear. Accept a single blank only inside the independently established
+  // gross-price column, and keep the literal OCR reading for review.
+  const spaceDecimal=box=>/^\s*\*?\$?\d{1,4}\s\d{2}\*?\s*$/.test(box.text)&&box.score>=.9;
+  const priced=subset.filter(box=>(amounts.includes(box)||spaceDecimal(box))&&Math.abs(box.x-priceX)<=Math.max(3*medianHeight,medianHeight+20)).sort((a,b)=>a.rowY-b.rowY);
   const anchors=subset.map(box=>{
    const match=box.text.match(/^\s*(\d{1,2})(?:[.>]|\s)(?:\s*[>#*$]\s*)?\s*(\S.*)$/);
    if(!match||!/[A-Za-z]{3}/.test(match[2])||/^(?:for|x|each)\b/i.test(match[2]))return null;
@@ -305,7 +309,8 @@ export function numberedReceiptProducts(record,gutter=detectReceiptColumnGutter(
    const gross=candidates[0]||null;
    if(gross)used.add(gross.index);
    const rate=subset.filter(box=>box.rowY>=start&&box.rowY<end&&/\b\d{1,3}\s*[x×@]\s*\$?\d+[.,]\d{2}\b/i.test(box.text));
-   const amount=gross?moneyValue(gross.text):null;
+   const inferredDecimal=!!gross&&spaceDecimal(gross)&&!amounts.includes(gross);
+   const amount=gross?(inferredDecimal?moneyValue(gross.text.trim().replace(/(\d)\s(\d{2})\*?$/,'$1.$2')):moneyValue(gross.text)):null;
    const confirmedRates=rate.filter(box=>{const match=box.text.match(/\b(\d{1,3})\s*[x×@]\s*\$?(\d+[.,]\d{2})\b/i);return match&&amount!==null&&Number(match[1])*moneyValue(match[2])===amount;});
    rows.push({position:anchor.position,positionInferred:anchor.positionInferred,label:anchor.label,rawLabel:anchor.text,
     amount:amount===null?null:(amount/100).toFixed(2),amountText:gross?.text??null,
@@ -313,7 +318,7 @@ export function numberedReceiptProducts(record,gutter=detectReceiptColumnGutter(
     rateText:confirmedRates.length===1?confirmedRates[0].text:null,
    unconfirmedRateText:confirmedRates.length===1?null:rate.length===1?rate[0].text:null,
     evidence:{label:anchor.index,amount:gross?.index??null,rate:confirmedRates.length===1?confirmedRates[0].index:null},
-    warnings:[...(gross?[]:['amount-not-read']),...(gross&&gross.score<.9?['low-confidence-amount']:[]),
+    warnings:[...(gross?[]:['amount-not-read']),...(inferredDecimal?['decimal-point-unread']:[]),...(gross&&gross.score<.9?['low-confidence-amount']:[]),
      ...(rate.length===1&&confirmedRates.length!==1?['rate-unconfirmed']:[]),...(anchor.positionInferred?['position-inferred']:[])]});
   }
   columns.push({side,priceX,rows});
