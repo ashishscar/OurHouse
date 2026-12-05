@@ -83,10 +83,48 @@ const validRecord=r=>{
  if(!Array.isArray(r.texts)||!Array.isArray(r.boxes)||!Array.isArray(r.scores)||r.texts.length!==r.boxes.length||r.boxes.length!==r.scores.length||r.texts.length>3000)throw Error('Invalid OCR fields');
  for(let i=0;i<r.texts.length;i++){const q=r.boxes[i];if(typeof r.texts[i]!=='string'||!r.texts[i].trim()||!Number.isFinite(r.scores[i])||!Array.isArray(q)||q.length!==4||q.some(p=>!Array.isArray(p)||p.length!==2||p.some(v=>!Number.isFinite(v))))throw Error('Invalid OCR box');}
 };
+
+// Two printed product stacks can share one photo (for example, a long receipt
+// folded beside itself). Split only when an empty paper gutter separates two
+// overlapping stacks of distinct, increasing printed item numbers. Numeric
+// price or quantity columns alone cannot satisfy that evidence.
+export function detectReceiptColumnGutter(record){
+ validRecord(record);
+ const spans=[],anchors=[];
+ for(let i=0;i<record.texts.length;i++){
+  const q=record.boxes[i],left=Math.min(...q.map(p=>p[0])),right=Math.max(...q.map(p=>p[0]));
+  spans.push({left,right});
+  const match=record.texts[i].match(/^\s*(\d{1,3})(?:\s*[.>,]\s*|\s+)(.*)/);
+  if(!match||!/[A-Za-z]{4}/.test(match[2])||/^for\b/i.test(match[2]))continue;
+  anchors.push({left,right,y:q.reduce((sum,p)=>sum+p[1],0)/4,number:Number(match[1])});
+ }
+ if(anchors.length<10)return null;
+ const sorted=spans.slice().sort((a,b)=>a.left-b.left),merged=[];
+ for(const span of sorted){const previous=merged.at(-1);if(previous&&span.left<=previous.right)previous.right=Math.max(previous.right,span.right);else merged.push({...span});}
+ const occupied=Math.max(...spans.map(span=>span.right))-sorted[0].left;
+ const gaps=[];for(let i=1;i<merged.length;i++)gaps.push({width:merged[i].left-merged[i-1].right,x:(merged[i].left+merged[i-1].right)/2});
+ gaps.sort((a,b)=>b.width-a.width);
+ for(const gap of gaps){
+  if(gap.width<Math.max(24,occupied*.08))break;
+  const left=anchors.filter(a=>a.right<gap.x),right=anchors.filter(a=>a.left>gap.x);
+  if(left.length<5||right.length<5||new Set(left.map(a=>a.number)).size<5||new Set(right.map(a=>a.number)).size<5)continue;
+  const ascending=list=>{const numbers=list.slice().sort((a,b)=>a.y-b.y).map(a=>a.number);return numbers.slice(1).filter((n,i)=>n>numbers[i]).length/(numbers.length-1)>=.7;};
+  if(!ascending(left)||!ascending(right))continue;
+  if(median(left.map(a=>a.number))>=median(right.map(a=>a.number)))continue;
+  const range=list=>[Math.min(...list.map(a=>a.y)),Math.max(...list.map(a=>a.y))],a=range(left),b=range(right);
+  const shared=Math.max(0,Math.min(a[1],b[1])-Math.max(a[0],b[0]));
+  if(shared<Math.min(a[1]-a[0],b[1]-b[0])*.25)continue;
+  return {x:gap.x,width:gap.width,leftAnchors:left.length,rightAnchors:right.length,
+   leftBoxes:spans.filter(span=>span.right<gap.x).length,rightBoxes:spans.filter(span=>span.left>gap.x).length};
+ }
+ return null;
+}
 export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  validRecord(record);if(!(threshold>0)||!Number.isFinite(threshold)||margin<0||!Number.isFinite(margin))throw Error('Invalid spatial thresholds');
  const boxes=record.texts.map((text,i)=>normBox(i,text,record.boxes[i],record.scores[i]));
- const fragments=new Set(boxes.filter(b=>/^\d{1,3}$/.test(b.text.trim())).map(b=>b.index));
+ // Digital till start/end markers are useful order evidence but never owners
+ // of the neighbouring product's price.
+ const fragments=new Set(boxes.filter(b=>/^\d{1,3}$/.test(b.text.trim())||/^(?:d[eé]but|fin)\s+selfscan$/i.test(b.text.trim())).map(b=>b.index));
  // Some receipts print both a unit price and the line total in numeric
  // columns. The wider right column is the purchase amount. Require a clear
  // gap and several amounts there before excluding the left numeric column.
@@ -129,13 +167,13 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  const coarse=median(anchors.map(a=>a.slope));prices.sort((a,b)=>projected(a,xref,coarse)-projected(b,xref,coarse));
  const n=kept.length,m=prices.length,weights=Array.from({length:n},()=>Array(m).fill(null)),distances=Array.from({length:n},()=>Array(m).fill(null));
  for(let i=0;i<n;i++){
-  const row=kept[i],a=row.rep,text=label(row),rate=text.match(ratePattern),preceding=i?label(kept[i-1]):'',prior=preceding.match(priorRatePattern);
+  const row=kept[i],a=row.rep,text=label(row),rate=text.match(ratePattern),multiplier=text.match(/(?<!\d)(\d{1,3})\s*[*x×]\s*(\d+[.,]\d{2})\s*$/i),preceding=i?label(kept[i-1]):'',prior=preceding.match(priorRatePattern);
   // A left-column unit price is evidence for a count, never the product that
   // owns a right-column line total on a nearby row.
   if(pricePattern.test(text))continue;
-  const rateTotal=rate?Math.round(Number(rate[1].replace(',','.'))*moneyValue(rate[2])):null;
+  const rateTotal=rate?Math.round(Number(rate[1].replace(',','.'))*moneyValue(rate[2])):multiplier?Number(multiplier[1])*moneyValue(multiplier[2]):null;
   const priorTotal=prior?Math.round(Number(prior[1].replace(',','.'))*moneyValue(prior[2])):null;
-  const hasAmount=/\d+[.,]\d{2}\s*[A-Z*]{0,3}$/.test(text)&&!text.includes('@');
+  const hasAmount=/\d+[.,]\d{2}\s*[A-Z*]{0,3}$/.test(text)&&!text.includes('@')&&!multiplier;
   for(let j=0;j<m;j++){
    const price=prices[j],negative=/[-−]/.test(price.text),promotion=/^(?:\d+\s+FOR\b|DISCOUNT\b|SAVINGS?\b|COUPON\b|(?:\d+\s+)?(?:TPD\s*\/|\/\s*\d))/i.test(text.trim());
    if(negative&&!promotion)continue;
@@ -212,4 +250,99 @@ export function resolveOrphanPrices(record,assembly){
   resolved.push({box:index,target:chosen.i,reason:chosen.reason,distance:Math.round(chosen.d*1000)/1000});
  }
  return {lines:lines.filter(Boolean),resolved,remaining_ambiguous:assembly.ambiguous.length-resolved.length};
+}
+
+// Keep a second, evidence-linked reading of numbered receipts. Thermal tills
+// often print the purchase amount on the barcode row below the product, so
+// same-baseline row assembly alone can attach it to the next item. Missing or
+// damaged prices remain unresolved instead of being filled from a neighbour.
+export function numberedReceiptProducts(record,gutter=detectReceiptColumnGutter(record)){
+ validRecord(record);
+ if(!gutter)return null;
+ const boxes=record.texts.map((text,i)=>normBox(i,text,record.boxes[i],record.scores[i]));
+ const columns=[];
+ for(const side of ['left','right']){
+  const columnBoxes=boxes.filter(box=>{
+   const xs=record.boxes[box.index].map(point=>point[0]);
+   return side==='left'?Math.max(...xs)<gutter.x:Math.min(...xs)>gutter.x;
+  });
+  const localSlopes=columnBoxes.map(box=>box.slope).filter(slope=>Number.isFinite(slope)&&Math.abs(slope)<.3);
+  const slope=Number.isFinite(record.baseline_slope)&&Math.abs(record.baseline_slope)<.3?record.baseline_slope:localSlopes.length?median(localSlopes):0;
+  const subset=columnBoxes.map(box=>({...box,rowY:box.y-slope*box.x}));
+  const amounts=subset.filter(box=>/^\s*\*?\$?\d+[.,]\d{2}\*?\s*$/.test(box.text));
+  const xs=amounts.map(box=>box.x).sort((a,b)=>a-b);
+  const priceX=xs[Math.floor(xs.length*.7)];
+  const medianHeight=median(subset.map(box=>box.h));
+  // Faint thermal decimal points can disappear while both money digits stay
+  // clear. Accept a single blank only inside the independently established
+  // gross-price column, and keep the literal OCR reading for review.
+  const spaceDecimal=box=>/^\s*\*?\$?\d{1,4}\s\d{2}\*?\s*$/.test(box.text)&&box.score>=.9;
+  const priced=subset.filter(box=>(amounts.includes(box)||spaceDecimal(box))&&Math.abs(box.x-priceX)<=Math.max(3*medianHeight,medianHeight+20)).sort((a,b)=>a.rowY-b.rowY);
+  const anchors=subset.map(box=>{
+   const match=box.text.match(/^\s*(\d{1,2})(?:[.>]|\s)(?:\s*[>#*$]\s*)?\s*(\S.*)$/);
+   if(!match||!/[A-Za-z]{3}/.test(match[2])||/^(?:for|x|each)\b/i.test(match[2]))return null;
+   return {...box,position:Number(match[1]),label:match[2].trim(),positionInferred:false};
+  }).filter(Boolean).sort((a,b)=>a.rowY-b.rowY);
+  // OCR may turn a zero into U on a numbered product. Recover that position
+  // only when the printed positions immediately above and below bracket it.
+  for(let i=0;i<anchors.length-1;i++){
+   const previous=anchors[i],next=anchors[i+1],expected=previous.position+1;
+   if(next.position!==expected+1||expected%10!==0)continue;
+   const insert=subset.filter(box=>box.rowY>previous.rowY&&box.rowY<next.rowY&&box.x<priceX-3*medianHeight)
+    .map(box=>({box,match:box.text.match(/^\s*(\d)[OU]\s+(.+)$/i)}))
+    .filter(({match})=>match&&Number(match[1])===Math.floor(expected/10)&&/[A-Za-z]{4}/.test(match[2]));
+   if(insert.length!==1)continue;
+   const {box,match}=insert[0];anchors.splice(i+1,0,{...box,position:expected,label:match[2].trim(),positionInferred:true});i++;
+  }
+  // A damaged final position can lose one digit. Repair its position only
+  // when its preceding printed position and the strip's sequence prove it;
+  // the original OCR label remains untouched in evidence.
+  for(let i=1;i<anchors.length;i++){
+   const previous=anchors[i-1],current=anchors[i],expected=previous.position+1;
+   if(current.position<previous.position&&String(expected).startsWith(String(current.position))&&current.label.length>=5){current.position=expected;current.positionInferred=true;}
+  }
+  const used=new Set(),rows=[];
+  for(let i=0;i<anchors.length;i++){
+   const anchor=anchors[i],previous=anchors[i-1],next=anchors[i+1];
+   const before=previous?anchor.rowY-previous.rowY:next?next.rowY-anchor.rowY:4*medianHeight;
+   const after=next?next.rowY-anchor.rowY:before;
+   const start=anchor.rowY-.2*before,end=next?next.rowY-.1*after:anchor.rowY+.85*after;
+   const candidates=priced.filter(box=>!used.has(box.index)&&box.rowY>=start&&box.rowY<end);
+   const gross=candidates[0]||null;
+   if(gross)used.add(gross.index);
+   const rate=subset.filter(box=>box.rowY>=start&&box.rowY<end&&/\b\d{1,3}\s*[x×@]\s*\$?\d+[.,]\d{2}\b/i.test(box.text));
+   const inferredDecimal=!!gross&&spaceDecimal(gross)&&!amounts.includes(gross);
+   const amount=gross?(inferredDecimal?moneyValue(gross.text.trim().replace(/(\d)\s(\d{2})\*?$/,'$1.$2')):moneyValue(gross.text)):null;
+   const confirmedRates=rate.filter(box=>{const match=box.text.match(/\b(\d{1,3})\s*[x×@]\s*\$?(\d+[.,]\d{2})\b/i);return match&&amount!==null&&Number(match[1])*moneyValue(match[2])===amount;});
+   rows.push({position:anchor.position,positionInferred:anchor.positionInferred,label:anchor.label,rawLabel:anchor.text,
+    amount:amount===null?null:(amount/100).toFixed(2),amountText:gross?.text??null,
+    count:confirmedRates.length===1?Number(confirmedRates[0].text.match(/\b\d{1,3}/)[0]):null,
+    rateText:confirmedRates.length===1?confirmedRates[0].text:null,
+   unconfirmedRateText:confirmedRates.length===1?null:rate.length===1?rate[0].text:null,
+    evidence:{label:anchor.index,amount:gross?.index??null,rate:confirmedRates.length===1?confirmedRates[0].index:null},
+    warnings:[...(gross?[]:['amount-not-read']),...(inferredDecimal?['decimal-point-unread']:[]),...(gross&&gross.score<.9?['low-confidence-amount']:[]),
+     ...(rate.length===1&&confirmedRates.length!==1?['rate-unconfirmed']:[]),...(anchor.positionInferred?['position-inferred']:[])]});
+  }
+  columns.push({side,priceX,rows});
+ }
+ return {columns,rows:columns.flatMap(column=>column.rows)};
+}
+
+// Keep each printed strip in its own reading order and price column. A whole
+// photo can contain two receipt strips side by side, while a normal item table
+// must continue through the single-column path.
+export function assembleReceiptColumns(record,options){
+ const gutter=detectReceiptColumnGutter(record);
+ if(!gutter){const assembly=assembleSpatial(record,options),resolved=resolveOrphanPrices(record,assembly);return {lines:resolved.lines,gutter:null,columns:[{assembly,resolved}]};}
+ const columns=[];
+ for(const side of ['left','right']){
+  const ids=record.boxes.flatMap((quad,index)=>{
+   const xs=quad.map(point=>point[0]);
+   return side==='left'&&Math.max(...xs)<gutter.x||side==='right'&&Math.min(...xs)>gutter.x?[index]:[];
+  });
+  const part={...record,texts:ids.map(index=>record.texts[index]),boxes:ids.map(index=>record.boxes[index]),scores:ids.map(index=>record.scores[index])};
+  const assembly=assembleSpatial(part,options),resolved=resolveOrphanPrices(part,assembly);
+  columns.push({side,ids,assembly,resolved});
+ }
+ return {lines:columns.flatMap(column=>column.resolved.lines),gutter,columns,numberedProducts:numberedReceiptProducts(record,gutter)};
 }

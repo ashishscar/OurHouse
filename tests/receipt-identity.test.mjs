@@ -10,6 +10,15 @@ test('German produce is pantry food while fish is excluded and ripened cheese ne
  assert.deepEqual(rows.map(row=>Boolean(row.excludedFromPantry)),[false,false,false,false,false,true,true,false]);
  assert.match(rows.at(-1).warning,/animal rennet/);
 });
+test('German grocery nouns route food while eggs, sausage and uncertain cheese stay out of Pantry',()=>{
+ const labels=['Nuss-Mougat-Creme 400G','Schokoliebe 100G','KRAEUTERTEE MINZ-MIX 50G','BO Schnittbroetchen 1ST','BIO Feldsalat 100G','Paprika rot 500G','Zucchini lose','Champignon weiss 400G','Karotten/Moehren lose','BIO Pastinaken500G','Paprikalyoner 125G','VL Eier FH 10ST','M.I. Mozzarel1a 125G'];
+ const items=identifyReceiptItems(labels.map(name=>({name,raw:name+' 1,00',amount:'1.00',qty:1,unit:'pcs'})),[],'MUSTER MARKT');
+ assert.deepEqual(items.map(item=>[item.section,!!item.excludedFromPantry]),[
+  ...Array(10).fill(['kitchen',false]),['',true],['',true],['',false]
+ ]);
+ assert.match(items.at(-1).warning,/animal rennet/);
+ assert.equal(receiptSection('Paprika hand soap'),'household');
+});
 test('French product terms classify food and exclude explicit fish, crab and eggs',()=>{
  const names=['HLE OLIV BL0','JUS GRENADE 1L','MARRONS PERIGORD','CHX DE BRUXELLES','MINI-BOTTE ASPERGE',
   'DELIO SALADE CRABE','BIO FILET DE SAUMO','12 0EUFS FRAIS B20','ORKNEY CHEDDAR 200','DLL MEL NO1'];
@@ -19,6 +28,14 @@ test('French product terms classify food and exclude explicit fish, crab and egg
   ['kitchen',false],['kitchen',false],['kitchen',false],['kitchen',false],['kitchen',false],
   ['',true],['',true],['',true],['',false],['',false]
  ]);
+});
+test('French digital labels keep literal names while routing clear products',()=>{
+ const labels=['POMME PINK LADY','PDT MICRO ON','POIVRON 2 FRU','BAGUETTE MULTICER','CREME UHT SEMI EP','NATURE VALLEY BAR','AUCH PETALE OIGNO','PAPIER TOILETTE','AUCHAN CROQ PLT CH','AUCHAN LARDONS FU','AUC INSTANT DOUCE','CREME VISAGE'];
+ const rows=identifyReceiptItems(labels.map(name=>({name,raw:name+' 2.00',amount:'2.00',qty:1,unit:'pcs'})));
+ assert.deepEqual(rows.map(row=>row.section),['kitchen','kitchen','kitchen','kitchen','kitchen','kitchen','kitchen','household','household','','','']);
+ assert.equal(rows[9].excludedFromPantry,true);
+ assert.equal(rows[10].excludedFromPantry,undefined);
+ assert.equal(rows[10].receiptName,'AUC INSTANT DOUCE');
 });
 test('verified food types are pantry even when a receipt omits the word snack',()=>{
  for(const label of ['DP SPICY VEGGIE BURGERS','DP ORIGINAL KHARI','MUZDA MAKHANIA','BALAJI CRUNCHEM','BR 5050 SWEET&SALTY FAMILY','COKE DIET','BRAND GRANOLA CHOCOLAT BIO'])assert.equal(receiptSection(label),'kitchen',label);
@@ -54,6 +71,20 @@ test('French fish and meat labels remain excluded while vegetarian labels can en
  assert.deepEqual(named.map(row=>[row.section,Boolean(row.excludedFromPantry)]),[['',true],['',true],['kitchen',false]]);
  assert.equal(qualifiedReceiptName('Legumes','TEST BOUILL LEGUMES'),'Bouill Legumes');
  assert.equal(qualifiedReceiptName('Bouill','TEST BOUILL LEGUMES'),'');
+});
+test('French pet supplies and desserts are routed by their printed department',()=>{
+ const text='EXAMPLE MARKET\nCHIEN-CHAT\nEMINC.P/CHAT ADUL.4 10,44 €\n1 X 10,44 EUR\nCONSERVES DE POISSON\nFILET SARDINE 1,69 €\n1 X 1,69 EUR\nDESSERTS TOUT PRETS\nCOUPEL.POM.NAT.SS 2,98 €\n1 X 2,98 EUR\nLITIERE\nTRANQUILLE LITIERE 4,94 €\n1 X 4,94 EUR\nPAIN DE MIE (LS)\nPAIN MIE 2,05 €\n1 X 2,05 EUR\nVIENNOISERIE INDUSTRIELLE\nPAIN LAIT X12 3,02 €\n1 X 3,02 EUR';
+ const rows=identifyReceiptItems(parseReceipt(text),[],text);
+ assert.deepEqual(rows.map(row=>[row.section,!!row.excludedFromPantry]),[['household',false],['',true],['kitchen',false],['household',false],['kitchen',false],['kitchen',false]]);
+ assert.equal(receiptSection('EMINC.P/CHAT ADUL.4'),'household');
+ assert.equal(receiptSection('CAT FOOD 12X85G'),'household');
+});
+test('abbreviated ham is excluded and OCR zero in cheese name stays for rennet review',()=>{
+ const text='EXAMPLE MARKET\nJAMB.SUP 140G 7,28 €\n2 X 3,64 EUR\nM0ZZARELLA 125G 6,25 €\n5 X 1,25 EUR\nF.FRAIS 500G 3,64 €\n2 X 1,82 EUR';
+ const rows=identifyReceiptItems(parseReceipt(text),[],text);
+ assert.equal(rows[0].excludedFromPantry,true);
+ for(const row of rows.slice(1)){assert.equal(row.section,'');assert.match(row.warning,/animal rennet/);}
+ assert.equal(rows[1].receiptName,'M0ZZARELLA');
 });
 test('verified abbreviated French chocolate is food while mackerel and red wine stay excluded',()=>{
  const rows=['EXCEL.NOIR FRAMBOI','75BDX AOC RG BLAIS','FLTS DE MAQ. VB-AR','AOC UNKNOWN','EXCEL UNKNOWN'].map((name,index)=>({name,raw:name+' '+(index+1)+'.00 EUR',amount:(index+1)+'.00',qty:1,unit:'pcs'}));
@@ -433,4 +464,14 @@ test('short till prefixes are removed only when remaining printed words identify
  ]);
  assert.equal(rows[0].raw,'AB WASABI IN TUBE FAMILY SIZE $6.59');
  assert.deepEqual(rows.map(row=>row.amount),['6.59','6.97','4.49','5.98','13.99','2.11']);
+});
+
+test('a verified Coles header shortens names and keeps nonvegetarian soup out of pantry',()=>{
+ const text='Tax Invoice ABN: 45 004 189 708\nColes\nTEST ALTONA\nCOLES SIMPLY LENTILS 420GRAM $1.90\n2 @ $0.95 EACH\nCOLES SEASONING 40GRAM $2.50\n2 @ $1.25 EACH\nCOLES CHICKEN C SOUP 430GRAM $5.60\n2 @ $2.80 EACH';
+ const rows=identifyReceiptItems(parseReceipt(text),[],text);
+ assert.deepEqual(rows.map(row=>[row.name,row.section]),[['Lentils','kitchen'],['Seasoning','kitchen'],['Chicken c soup','']]);
+ assert.equal(rows[2].excludedFromPantry,true);
+ assert.equal(rows[0].receiptName,'COLES SIMPLY LENTILS');
+ const unverified=text.replace('\nColes\n','\nOther store\n');
+ assert.equal(identifyReceiptItems(parseReceipt(unverified),[],unverified)[0].name,'COLES SIMPLY LENTILS');
 });

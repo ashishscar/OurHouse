@@ -3,6 +3,21 @@ import assert from 'node:assert/strict';
 import {parseReceipt,parseReceiptFields,pantryReceipt,expenseReceipt,auditReceipt} from '../receipts/parser.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 
+test('numbered receipt positions remain in evidence but not pantry names',()=>{
+ const rows=parseReceipt('1. > SPLIT CASHEWS 500G\n9.99\n2. MILK 1.5L 3.49');
+ assert.deepEqual(rows.map(row=>row.name),['SPLIT CASHEWS','MILK']);
+ assert.deepEqual(rows.map(row=>row.amount),['9.99','3.49']);
+ assert.equal(rows[0].qty,500);
+ assert.equal(rows[1].qty,1.5);
+ assert.match(rows[0].raw,/^1\. > SPLIT CASHEWS/);
+});
+
+test('numbered product takes a barcode line total but never a count rate',()=>{
+ const items=parseReceipt('23. CEREAL 200G\n9551234567890 4.99\n24. YOGURT 500G\n955000002 2 x 2.60\n25. MILK 1L 3.50');
+ assert.deepEqual(items.map(item=>[item.name,item.amount]),[['CEREAL','4.99'],['MILK','3.50']]);
+ assert.match(items[0].raw,/9551234567890 4\.99/);
+});
+
 test('a repeated price-first table joins only arithmetically proven rows and stops at payable',()=>{
  const text=['FICTIONAL MARKET','Artikal Kol Cijena Iznos €',
   '2,40','OAT DRINK 1 L 1 x 2,40',
@@ -245,6 +260,20 @@ test('German food, meat, and rennet-uncertain cheese receive conservative sectio
  const doc=documentFrom([{lines,native:true}],{name:'fictional-german-food.jpg'},{ai:true});
  assert.deepEqual(doc.items.map(row=>row.section),['kitchen','kitchen','','','','']);
  assert.deepEqual(doc.items.map(row=>Boolean(row.excludedFromPantry)),[false,false,true,true,true,false]);
+});
+
+test('conflicting leading size and standalone German discount notice require stock review without changing prices',()=>{
+ const milk=parseReceiptFields({label:'6L TEST FRISCHMILCH 1L',amount:'1.90',quantityLine:'2 X 0.95'});
+ assert.deepEqual([milk.amount,milk.packCount,milk.qty,milk.unit],['1.90',2,2,'L']);
+ assert.equal(milk.measurementConflict,true);
+ assert.equal(milk.quantityKnown,false);
+ const text=['MUSTER MARKT','6L TEST FRISCHMILCH 1L 1.90 B','-0.10','Preisaenderung','GURKEN 0.77 B','SUMME 2.57'].join('\n');
+ const rows=parseReceipt(text);
+ assert.equal(rows.length,2);
+ assert.deepEqual(rows.map(row=>[row.amount,row.qty,row.unit]),[['1.90',1,'L'],['0.77',1,'pcs']]);
+ assert.equal(rows[0].quantityKnown,false);
+ assert.match(rows[0].warning,/Two different package sizes/);
+ assert.equal(rows[1].name,'GURKEN');
 });
 
 test('German compound food names route to pantry while meat and verified gelatin candy stay out',()=>{
@@ -870,4 +899,27 @@ test('a loyalty footer aligns observed subtotal, tax and payable only when all a
  assert.equal(audit.subtotal,'20.00');assert.equal(audit.tax,'0.65');assert.equal(audit.total,'20.65');
  assert.deepEqual(audit.warnings,[]);
  assert.equal(auditReceipt(text.replace('20.65','20.75'),items).total,undefined);
+});
+
+test('EACH count multiplies package stock and OCR zero is repaired only by a matching line amount',()=>{
+ const text='SAMPLE MARKET\nTEST BLACK BEANS 420GRAM $1.80\n2 @ $O.90 EACH\nTEST TOMATO PASTE 500GRAM $2.80\n2 @ $1.40 EACH\nTOTAL $4.60';
+ const rows=parseReceipt(text);
+ assert.equal(rows.length,2);
+ assert.deepEqual(rows.map(row=>[row.qty,row.unit,row.packCount,row.amount]),[[840,'g',2,'1.80'],[1000,'g',2,'2.80']]);
+ assert.match(rows[0].raw,/\$O\.90 EACH/);
+ const mismatch=parseReceipt('SAMPLE MARKET\nTEST BLACK BEANS 420GRAM $1.90\n2 @ $O.90 EACH');
+ assert.equal(mismatch[0].qty,420);
+ assert.equal(mismatch[0].quantityKnown,true);
+ assert.equal(mismatch[0].unitPrice,undefined);
+});
+
+test('digital selfscan imports only basket rows and proves printed count by amount',()=>{
+ const text='Début Selfscan\nPDT 500G MICRO ON.. 2*1,00 2.00\nPOMME PINK LADY 2.25\nFin Selfscan\nPROMOTION 2.99';
+ const rows=parseReceipt(text);
+ assert.deepEqual(rows.map(row=>[row.name,row.amount,row.packCount,row.qty,row.unit]),[
+  ['PDT MICRO ON','2.00',2,1000,'g'],['POMME PINK LADY','2.25',1,1,'pcs']
+ ]);
+ assert.match(rows[0].raw,/2\*1,00/);
+ const mismatch=parseReceipt(text.replace('2*1,00 2.00','2*1,00 2.50'));
+ assert.notEqual(mismatch[0].packCount,2);
 });
