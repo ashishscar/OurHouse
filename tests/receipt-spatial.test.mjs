@@ -60,6 +60,10 @@ test('numbered strips keep missing prices unresolved and attach barcode-row amou
  assert.equal(result.rows.filter(row=>row.evidence.amount!==null).length,12);
  const uncertain={...record,scores:record.scores.map((score,index)=>record.texts[index]==='2 00'?.75:score)};
  assert.deepEqual(numberedReceiptProducts(uncertain).rows.find(row=>row.position===9).warnings,['amount-not-read','rate-unconfirmed']);
+ const misplaced={...record,boxes:record.boxes.map((box,index)=>record.texts[index]==='2 00'?quad(640,20+2*50+24,45,15):box)};
+ assert.equal(numberedReceiptProducts(misplaced).rows.find(row=>row.position===9).amount,null);
+ const tilted={...record,baseline_slope:.11,boxes:record.boxes.map(box=>box.map(([x,y])=>[x,y+.11*x]))};
+ assert.deepEqual(numberedReceiptProducts(tilted).rows.map(row=>row.amount),result.rows.map(row=>row.amount));
 });
 
 test('four-column order uses line totals and purchased counts across categories',()=>{
