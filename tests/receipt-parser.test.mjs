@@ -912,3 +912,14 @@ test('EACH count multiplies package stock and OCR zero is repaired only by a mat
  assert.equal(mismatch[0].quantityKnown,true);
  assert.equal(mismatch[0].unitPrice,undefined);
 });
+
+test('digital selfscan imports only basket rows and proves printed count by amount',()=>{
+ const text='Début Selfscan\nPDT 500G MICRO ON.. 2*1,00 2.00\nPOMME PINK LADY 2.25\nFin Selfscan\nPROMOTION 2.99';
+ const rows=parseReceipt(text);
+ assert.deepEqual(rows.map(row=>[row.name,row.amount,row.packCount,row.qty,row.unit]),[
+  ['PDT MICRO ON','2.00',2,1000,'g'],['POMME PINK LADY','2.25',1,1,'pcs']
+ ]);
+ assert.match(rows[0].raw,/2\*1,00/);
+ const mismatch=parseReceipt(text.replace('2*1,00 2.00','2*1,00 2.50'));
+ assert.notEqual(mismatch[0].packCount,2);
+});

@@ -44,6 +44,16 @@ const household=/\b(?:backpacks?|body\s*wash|hand\s*(?:wash|soap)|soap|shampoo|c
 const food=/\b(?:eggs?|milk|cream|yogurt|yoghurt|yog\s+drinks?|ayran|dahi|paneer|cheese|butter|ghee|rice|flour|atta|dal|lentils?|beans?|peas?|cashews?|peanuts?|almonds?|nuts?|oil|sugar|jaggery|salt|pepper|peppers|tomatoes|tomato|potatoes|potato|banana|bananas|apple|apples|grapes?|cherr(?:y|ies)|clementines?|avocados?|papaya|ginger|chill?i|cumin|turmeric|cilantro|coriander|mint|romaine|lettuce|spinach|broccoli|cucumber|carrot|pumpkin|ash\s*gourd|okra|bhindi|corn|bread|buns?|pav|tortilla|khakh?ra|khakhara|gathiya|gathiya|sev|chevdo|mixture|bhakharwadi|bhakarwadi|khari|makhania|burgers?|biscuits?|crackers?|papad|puri|pickles?|achar|chutney|sauce|ketchup|dressing|tea|coffee|waters?|juice|soda|cola|vinegar|spices?|seasoning|masala|essence|moraiyo|mukhwas|boondi|mathia|snacks?|chips?|olives?|tofu|oats?|barley|quinoa|mango|flax|sesame|saffron|crunchem|chicken|onions?|soft\s+drinks?|limeade|m\s*&\s*ms\b|sprite|coconut|monster\s+(?:ultra|vrty)|wasabi|mustard|noodles?|soya|legumes?|v[ée]g[ée]tales?|yaourts?|fromages?|riz|p[aâ]tes|persil|thym|estragon|origan|huile)\b/i;
 const frenchFood=/\b(?:pain\s+de\s+mie|espres(?:so)?|cafe|confitures?|mais|raisins?|tomates?|laitues?|potimarrons?|basma(?:ti|i)|torsades|skyr|moutarde|myrtilles?|[od]eufs|choco(?:lat)?|soja|boisson|broye\s+du\s+poit\w*|wasa\s+fibres|pizza|mues\w*|dattes?|framboises?|pousses?|beur[rm]e|avocats?|granola)\b/i;
 const frenchStaples=/\b(?:jus\s+[a-z]+|marrons?|chx\s+de\s+bruxell[a-z]*|asperges?|(?:huile|hle)\s+oliv[a-z]*)\b/i;
+// Product nouns remain useful when a digital till truncates the rest of the
+// name. These are section hints only; they never complete a printed label.
+const frenchPantryTypes=/\b(?:pommes?|poivrons?|courgettes?|pdt|poireaux?|carottes?|baguettes?|gnocchis?|pain|lait|crem(?:e)?\s+(?:epaiss\w*|uht\b)|nectar|p[eé]tales?|bugles|bisc(?:uits?)?|nouilles|pesto|pulco|radiatori|penne|farfalle|cornichons?|eau\s+min[eé]r|skyr|nature\s+valley\s+bar)\b/i;
+// Auchan lists chicken cat croquettes in its animal-care catalog.
+// https://www.auchan.fr/auchan-croquettes-au-poulet-frais-sans-cereales-pour-chat-sterilise/pr-C1875240
+const frenchHousehold=/\bpapier\s+toile(?:tte)?\b|\bauchan\s+croq\s+plt\s+ch\b/i;
+// Auchan lists lardons as pork; a truncated meat flavour is also unsuitable
+// for the app's strictly vegetarian Pantry.
+// https://www.auchan.fr/auchan-lardons-fumes/pr-C1846577
+const frenchNonveg=/\blardons?\b|\bboeu(?:f)?(?=\b|\.)/i;
 // Lindt identifies Excellence Noir Framboise as chocolate; French till labels
 // shorten it to EXCEL.NOIR FRAMBOI. Keep the printed name, classify the type.
 // https://www.lindt.fr/excellence-noir-framboise-intense
@@ -71,7 +81,7 @@ export function receiptSection(label){
  // the item's printed name, amount and quantity retain their source evidence.
  const literal=String(label||'');
  label=literal.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O');
- const expanded=words(label).join(' '),folded=expanded.normalize('NFD').replace(/\p{M}/gu,'');return household.test(label)||household.test(expanded)||/\bTAB\.?L[-\s]?VAISS|\bESSUIE[-\s]?TOUT\b|\bDEMAK\s*UP\s+DISQ\b|\bLITI[EÈ]RE\b|\b(?:CAT|DOG|PET)\s+FOOD\b|\bP\s*\/\s*(?:CHAT|CHIEN)\b/i.test(label)?'household':food.test(label)||food.test(expanded)||groundedFoodTypes.test(expanded)||frenchFood.test(folded)||frenchStaples.test(folded)||verifiedFrenchChocolate.test(label)||germanFood.test(label)||germanGroceries.test(label)||germanGroceries.test(literal)||italianFood.test(label)||/\beggplants?\b/i.test(expanded)||/\btom\s+(?:diced|crushed|whole)\b|\b5050\b.*\bsweet\b.*\bsalty\b|\b(?:coke\s+diet|diet\s+coke)\b/i.test(expanded)?'kitchen':'';
+ const expanded=words(label).join(' '),folded=expanded.normalize('NFD').replace(/\p{M}/gu,'');return household.test(label)||household.test(expanded)||frenchHousehold.test(label)||/\bTAB\.?L[-\s]?VAISS|\bESSUIE[-\s]?TOUT\b|\bDEMAK\s*UP\s+DISQ\b|\bLITI[EÈ]RE\b|\b(?:CAT|DOG|PET)\s+FOOD\b|\bP\s*\/\s*(?:CHAT|CHIEN)\b/i.test(label)?'household':food.test(label)||food.test(expanded)||groundedFoodTypes.test(expanded)||frenchFood.test(folded)||frenchStaples.test(folded)||frenchPantryTypes.test(folded)||verifiedFrenchChocolate.test(label)||germanFood.test(label)||germanGroceries.test(label)||germanGroceries.test(literal)||italianFood.test(label)||/\beggplants?\b/i.test(expanded)||/\btom\s+(?:diced|crushed|whole)\b|\b5050\b.*\bsweet\b.*\bsalty\b|\b(?:coke\s+diet|diet\s+coke)\b/i.test(expanded)?'kitchen':'';
 }
 // The abbreviated Beretta Praga sandwich is verified as a ham product by its
 // retailer listing: https://www.coopshop.it/product/tramezzino-praga-beretta140g
@@ -311,7 +321,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   // spinach filling can override the section, but an explicit meat word cannot.
   const vegetarianPasta=/\b(?:tortellini|ravioli)\b.*\b(?:ricott|epin|spinach|fromage|cheese)/i.test(receiptName)&&!excludedFood.test(receiptName);
   const buckwheatGalette=/\b\d*galet\w*\b.*\bsarrasin\b/i.test(receiptName);
-  const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||frenchExcluded.test(receiptName)||germanMeat.test(receiptName))&&!plantBasedSeasoning||excludedEggs.test(receiptName)||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName);
+  const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||frenchExcluded.test(receiptName)||frenchNonveg.test(receiptName)||germanMeat.test(receiptName))&&!plantBasedSeasoning||excludedEggs.test(receiptName)||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName);
   const rennetReview=uncertainRennet.test(receiptName.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O'))&&!/\b(?:paneer|vegan|plant.based|vegetarian|microbial\s+rennet)\b/i.test(receiptName);
   const dessertReview=/\bmousse\b/i.test(receiptName)&&!/\b(?:vegan|plant.based|vegetarian)\b/i.test(receiptName);
   const section=excluded||rennetReview||dessertReview?'':clear||verified?.section||(vegetarianPasta?'kitchen':'')||(['kitchen','household'].includes(row.department)?row.department:'')||(sections.length===1?sections[0]:'');

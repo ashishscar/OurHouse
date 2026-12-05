@@ -423,6 +423,9 @@ export function parseReceipt(text){
   if(rows.length&&/^TOTL\s*\[\d+\]\s*Articles?\b/i.test(line))break;
   if(rows.length&&/^(?:sub[\s-]*total|sous[\s-]*total|grand\s*total|total|summe)\s*$/i.test(line.replace(/^[*\s]+/,'')))break;
   if(rows.length&&/^za\s*platitie?\b/i.test(line))break;
+  // A digital till may include later promotions below its basket boundary.
+  if(/^fin\s+selfscan\b/i.test(line))break;
+  if(/^d[eé]but\s+selfscan\b/i.test(line))continue;
   if(/^final\s+sale\b/i.test(line)){finishRate(undefined,false);pending=null;pendingDraft=null;last=null;beforeDiscount=null;continue;}
   // A German till prints this standalone notice after a discount. It is
   // never a prefix of the next purchased product.
@@ -480,6 +483,13 @@ export function parseReceipt(text){
   if(positive){if(last){applyRate(last,positive);last.raw+='\n'+line;}continue;}
   line=repairReconciledRateGlyph(line,last?.amount);
   const priced=splitPrice(line),body=priced?.body??line;
+  // A digital receipt can put count × unit price between the product and its
+  // separate gross total. Require exact printed arithmetic before using it.
+  const digitalRate=priced?.body.match(/^(.+?)\s+(\d{1,3})\s*[*x×]\s*(\d+[.,]\d{2})$/i);
+  if(digitalRate&&Math.abs(Number(priced.amount)-Number(digitalRate[2])*num(digitalRate[3]))<.005){
+   const row={...quantity(digitalRate[1]),amount:priced.amount,raw:originalLine};
+   if(validName(row.name)){applyRate(row,[null,digitalRate[2],undefined,digitalRate[3]]);add(row);last=row;pending=null;pendingDraft=null;beforeDiscount=null;continue;}
+  }
   // A damaged digit in a printed unit price can be recovered only when the
   // adjacent count and separate line total prove the exact cents. Keep the
   // original read and flag the item for review.

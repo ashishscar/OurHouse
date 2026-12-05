@@ -29,6 +29,14 @@ test('French product terms classify food and exclude explicit fish, crab and egg
   ['',true],['',true],['',true],['',false],['',false]
  ]);
 });
+test('French digital labels keep literal names while routing clear products',()=>{
+ const labels=['POMME PINK LADY','PDT MICRO ON','POIVRON 2 FRU','BAGUETTE MULTICER','CREME UHT SEMI EP','NATURE VALLEY BAR','AUCH PETALE OIGNO','PAPIER TOILETTE','AUCHAN CROQ PLT CH','AUCHAN LARDONS FU','AUC INSTANT DOUCE','CREME VISAGE'];
+ const rows=identifyReceiptItems(labels.map(name=>({name,raw:name+' 2.00',amount:'2.00',qty:1,unit:'pcs'})));
+ assert.deepEqual(rows.map(row=>row.section),['kitchen','kitchen','kitchen','kitchen','kitchen','kitchen','kitchen','household','household','','','']);
+ assert.equal(rows[9].excludedFromPantry,true);
+ assert.equal(rows[10].excludedFromPantry,undefined);
+ assert.equal(rows[10].receiptName,'AUC INSTANT DOUCE');
+});
 test('verified food types are pantry even when a receipt omits the word snack',()=>{
  for(const label of ['DP SPICY VEGGIE BURGERS','DP ORIGINAL KHARI','MUZDA MAKHANIA','BALAJI CRUNCHEM','BR 5050 SWEET&SALTY FAMILY','COKE DIET','BRAND GRANOLA CHOCOLAT BIO'])assert.equal(receiptSection(label),'kitchen',label);
  for(const label of ['BR 5050 FAMILY','UNKNOWN SWEET&SALTY FAMILY','COLDWTR CLEANER'])assert.notEqual(receiptSection(label),'kitchen',label);

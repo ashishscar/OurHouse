@@ -170,3 +170,20 @@ test('document baseline and separate unit-price column preserve every literal am
  assert.ok(result.lines.includes('2.42 ('));
  assert.equal(record.texts[9],'4.99 ( 11');
 });
+
+test('digital selfscan boundaries cannot steal product prices across columns',()=>{
+ const texts=['Début Selfscan','POMME PINK LADY','2.25','PDT 500G MICRO ON..','2*1,00','2.00','PAPIER TOILETTE','3.50','Fin Selfscan','PROMOTION','2.99'];
+ const ys=[10,40,40,70,70,70,100,100,130,160,160];
+ const amounts=new Set(['2.25','2.00','3.50','2.99']);
+ const boxes=texts.map((value,i)=>quad(amounts.has(value)?200:value==='2*1,00'?110:10,ys[i],amounts.has(value)?45:value==='2*1,00'?60:95,12));
+ const assembled=assembleSpatial({texts,boxes,scores:Array(texts.length).fill(.99)});
+ assert.deepEqual(assembled.unmatched,[]);
+ assert.deepEqual(assembled.ambiguous,[]);
+ assert.deepEqual(assembled.lines.slice(0,6),[
+  'Début Selfscan','POMME PINK LADY 2.25','PDT 500G MICRO ON.. 2*1,00 2.00','PAPIER TOILETTE 3.50','Fin Selfscan','PROMOTION 2.99'
+ ]);
+ const rows=parseReceipt(assembled.lines.join('\n'));
+ assert.deepEqual(rows.map(row=>[row.name,row.amount,row.packCount]),[
+  ['POMME PINK LADY','2.25',1],['PDT MICRO ON','2.00',2],['PAPIER TOILETTE','3.50',1]
+ ]);
+});

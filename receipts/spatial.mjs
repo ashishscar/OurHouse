@@ -122,7 +122,9 @@ export function detectReceiptColumnGutter(record){
 export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  validRecord(record);if(!(threshold>0)||!Number.isFinite(threshold)||margin<0||!Number.isFinite(margin))throw Error('Invalid spatial thresholds');
  const boxes=record.texts.map((text,i)=>normBox(i,text,record.boxes[i],record.scores[i]));
- const fragments=new Set(boxes.filter(b=>/^\d{1,3}$/.test(b.text.trim())).map(b=>b.index));
+ // Digital till start/end markers are useful order evidence but never owners
+ // of the neighbouring product's price.
+ const fragments=new Set(boxes.filter(b=>/^\d{1,3}$/.test(b.text.trim())||/^(?:d[eé]but|fin)\s+selfscan$/i.test(b.text.trim())).map(b=>b.index));
  // Some receipts print both a unit price and the line total in numeric
  // columns. The wider right column is the purchase amount. Require a clear
  // gap and several amounts there before excluding the left numeric column.
@@ -165,13 +167,13 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  const coarse=median(anchors.map(a=>a.slope));prices.sort((a,b)=>projected(a,xref,coarse)-projected(b,xref,coarse));
  const n=kept.length,m=prices.length,weights=Array.from({length:n},()=>Array(m).fill(null)),distances=Array.from({length:n},()=>Array(m).fill(null));
  for(let i=0;i<n;i++){
-  const row=kept[i],a=row.rep,text=label(row),rate=text.match(ratePattern),preceding=i?label(kept[i-1]):'',prior=preceding.match(priorRatePattern);
+  const row=kept[i],a=row.rep,text=label(row),rate=text.match(ratePattern),multiplier=text.match(/(?<!\d)(\d{1,3})\s*[*x×]\s*(\d+[.,]\d{2})\s*$/i),preceding=i?label(kept[i-1]):'',prior=preceding.match(priorRatePattern);
   // A left-column unit price is evidence for a count, never the product that
   // owns a right-column line total on a nearby row.
   if(pricePattern.test(text))continue;
-  const rateTotal=rate?Math.round(Number(rate[1].replace(',','.'))*moneyValue(rate[2])):null;
+  const rateTotal=rate?Math.round(Number(rate[1].replace(',','.'))*moneyValue(rate[2])):multiplier?Number(multiplier[1])*moneyValue(multiplier[2]):null;
   const priorTotal=prior?Math.round(Number(prior[1].replace(',','.'))*moneyValue(prior[2])):null;
-  const hasAmount=/\d+[.,]\d{2}\s*[A-Z*]{0,3}$/.test(text)&&!text.includes('@');
+  const hasAmount=/\d+[.,]\d{2}\s*[A-Z*]{0,3}$/.test(text)&&!text.includes('@')&&!multiplier;
   for(let j=0;j<m;j++){
    const price=prices[j],negative=/[-−]/.test(price.text),promotion=/^(?:\d+\s+FOR\b|DISCOUNT\b|SAVINGS?\b|COUPON\b|(?:\d+\s+)?(?:TPD\s*\/|\/\s*\d))/i.test(text.trim());
    if(negative&&!promotion)continue;
