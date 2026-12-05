@@ -11,7 +11,7 @@ const measurement=new RegExp(String.raw`\b(\d+(?:[.,]\d{1,3})?)\s*(${unitPattern
 // Compact tills can print a package size against the last word (e.g. Butter250g).
 // Require a terminal mass or volume unit so an embedded SKU is not a quantity.
 const gluedMeasurement=/(?<=\p{L})(\d{1,4}(?:[.,]\d{1,3})?)\s*(kg|g|ml|l)$/iu;
-const ratePattern=new RegExp(String.raw`^\s*(\d+(?:[.,]\d{1,3})?)\s*(${unitPattern})?\s*[@x×]\s*(?:1\s*/\s*)?(?:${currency})?\s*(\d*\s*[.,]\s*\d{2})(?:\s*€)?(?:\s*(?:(?:per|/)\s*(?:1\s*)?(?:${unitPattern})|ea\.?))?(?:\s+(?:H?MRJ|W|EUR|€|E?UF|E?UR|[≥:]UR|CUF))?\s*$`,'i');
+const ratePattern=new RegExp(String.raw`^\s*(\d+(?:[.,]\d{1,3})?)\s*(${unitPattern})?\s*[@x×]\s*(?:1\s*/\s*)?(?:${currency})?\s*(\d*\s*[.,]\s*\d{2})(?:\s*€)?(?:\s*(?:(?:per|/)\s*(?:1\s*)?(?:${unitPattern})|ea\.?|each))?(?:\s+(?:H?MRJ|W|EUR|€|E?UF|E?UR|[≥:]UR|CUF))?\s*$`,'i');
 const bareDiscount=new RegExp(String.raw`^\s*(?:-\s*(?:${currency})?\s*\d+[.,]\d{2}|(?:${currency})?\s*\d+[.,]\d{2}\s*-)(?:\s*[A-Z*]{1,3})?\s*$`,'i');
 const num=s=>Number(String(s).replace(/\s/g,'').replace(',','.'));
 const rounded=n=>Math.round(n*1e6)/1e6;
@@ -45,6 +45,10 @@ function frenchTableProduct(line){
  return {label,price,count,glyph};
 }
 function repairReconciledRateGlyph(line,knownTotal=null){
+ // An O in the first decimal place is a zero only when a separate line total
+ // independently proves the count and price. Preserve the OCR line in raw.
+ const zero=line.match(/^(\s*(\d{1,3})\s*[@x×]\s*\$)O([.,]\d{2})(?=\s|$)/i);
+ if(zero&&knownTotal&&Number(zero[2])*Math.round(num('0'+zero[3])*100)===Math.round(num(knownTotal)*100))return zero[1]+'0'+zero[3]+line.slice(zero[0].length);
  // OCR can read a currency glyph as "s". Correct only a rate whose separate
  // line total proves the intended quantity and unit price in exact cents.
  const match=line.match(/^(\s*(\d{1,3})\s*[@x×]\s*)s(\d+[.,]\d{2})(?=\s|$)/i);
@@ -464,6 +468,7 @@ export function parseReceipt(text){
    const row={...quantity(inlineRate[1]),amount:amount(inlineRate[3]),raw:line};applyRate(row,[null,inlineRate[2],undefined,inlineRate[3]]);add(row);last=row;pending=null;pendingDraft=null;beforeDiscount=null;continue;
   }
   if(positive){if(last){applyRate(last,positive);last.raw+='\n'+line;}continue;}
+  line=repairReconciledRateGlyph(line,last?.amount);
   const priced=splitPrice(line),body=priced?.body??line;
   // A damaged digit in a printed unit price can be recovered only when the
   // adjacent count and separate line total prove the exact cents. Keep the

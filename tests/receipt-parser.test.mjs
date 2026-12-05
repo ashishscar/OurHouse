@@ -886,3 +886,15 @@ test('a loyalty footer aligns observed subtotal, tax and payable only when all a
  assert.deepEqual(audit.warnings,[]);
  assert.equal(auditReceipt(text.replace('20.65','20.75'),items).total,undefined);
 });
+
+test('EACH count multiplies package stock and OCR zero is repaired only by a matching line amount',()=>{
+ const text='SAMPLE MARKET\nTEST BLACK BEANS 420GRAM $1.80\n2 @ $O.90 EACH\nTEST TOMATO PASTE 500GRAM $2.80\n2 @ $1.40 EACH\nTOTAL $4.60';
+ const rows=parseReceipt(text);
+ assert.equal(rows.length,2);
+ assert.deepEqual(rows.map(row=>[row.qty,row.unit,row.packCount,row.amount]),[[840,'g',2,'1.80'],[1000,'g',2,'2.80']]);
+ assert.match(rows[0].raw,/\$O\.90 EACH/);
+ const mismatch=parseReceipt('SAMPLE MARKET\nTEST BLACK BEANS 420GRAM $1.90\n2 @ $O.90 EACH');
+ assert.equal(mismatch[0].qty,420);
+ assert.equal(mismatch[0].quantityKnown,true);
+ assert.equal(mismatch[0].unitPrice,undefined);
+});

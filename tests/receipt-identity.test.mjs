@@ -434,3 +434,13 @@ test('short till prefixes are removed only when remaining printed words identify
  assert.equal(rows[0].raw,'AB WASABI IN TUBE FAMILY SIZE $6.59');
  assert.deepEqual(rows.map(row=>row.amount),['6.59','6.97','4.49','5.98','13.99','2.11']);
 });
+
+test('a verified Coles header shortens names and keeps nonvegetarian soup out of pantry',()=>{
+ const text='Tax Invoice ABN: 45 004 189 708\nColes\nTEST ALTONA\nCOLES SIMPLY LENTILS 420GRAM $1.90\n2 @ $0.95 EACH\nCOLES SEASONING 40GRAM $2.50\n2 @ $1.25 EACH\nCOLES CHICKEN C SOUP 430GRAM $5.60\n2 @ $2.80 EACH';
+ const rows=identifyReceiptItems(parseReceipt(text),[],text);
+ assert.deepEqual(rows.map(row=>[row.name,row.section]),[['Lentils','kitchen'],['Seasoning','kitchen'],['Chicken c soup','']]);
+ assert.equal(rows[2].excludedFromPantry,true);
+ assert.equal(rows[0].receiptName,'COLES SIMPLY LENTILS');
+ const unverified=text.replace('\nColes\n','\nOther store\n');
+ assert.equal(identifyReceiptItems(parseReceipt(unverified),[],unverified)[0].name,'COLES SIMPLY LENTILS');
+});
