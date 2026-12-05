@@ -76,7 +76,7 @@ function printedDepartment(line){
  // whole heading (allowing two OCR edits on longer labels), never a product
  // substring, so a wrapped product cannot silently change departments.
  const compact=line.normalize('NFD').replace(/\p{M}/gu,'').toUpperCase().replace(/[^A-Z]/g,'');
- const orderTable={LAITIEROEUFSVEGETAL:'kitchen',CHARCUTERIETRAITEUR:'exclude',CHARCUTERIELS:'exclude',TRAITEURLS:'unknown',SURGELES:'unknown',EPICERIESALEE:'kitchen',EPICERIESUCREE:'kitchen',BOISSONS:'kitchen',HYGIENEBEAUTE:'household',PARFUMERIECOSMETIQUE:'household',ECOVILLAGE:'unknown',ECONOMAT:'household',BISCUITSSUCRES:'kitchen',CEREALESETPOUDRESCHOCOLAT:'kitchen',PANIFICATION:'kitchen',PAMIFICATION:'kitchen',OEUFS:'exclude'};
+ const orderTable={LAITIEROEUFSVEGETAL:'kitchen',CHARCUTERIETRAITEUR:'exclude',CHARCUTERIELS:'exclude',TRAITEURLS:'unknown',SURGELES:'unknown',EPICERIESALEE:'kitchen',EPICERIESUCREE:'kitchen',BOISSONS:'kitchen',HYGIENEBEAUTE:'household',PARFUMERIECOSMETIQUE:'household',ECOVILLAGE:'unknown',ECONOMAT:'household',BISCUITSSUCRES:'kitchen',CEREALESETPOUDRESCHOCOLAT:'kitchen',PANIFICATION:'kitchen',PAMIFICATION:'kitchen',OEUFS:'exclude',CHIENCHAT:'household',LITIERE:'household',DESSERTSTOUTPRETS:'kitchen',VIENNOISERIEINDUSTRIELLE:'kitchen',PAINDEMIELS:'kitchen'};
  if(orderTable[compact])return orderTable[compact];
  if(/^E[NM]TRETIEN$/.test(compact))return 'household';
  if(/^CHARCUTERIETRAITEURLS$/.test(compact))return 'exclude';
