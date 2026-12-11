@@ -54,17 +54,22 @@ export function receiptLines(pages){
 // Overlap is reconciled between adjacent sections only, never by product name.
 export function mergeTranscriptions(pages){
  const result=[];let uncertain=false,conflicts=false,previous=null;
- const key=s=>s.toLowerCase().replace(/[^a-z0-9]/g,'');
+ const key=s=>s.normalize('NFKC').toLowerCase().replace(/[^\p{L}\p{M}\p{N}]/gu,'');
+ const productKey=row=>key(row.name.replace(/\bH?MRJ\b/gi,'').replace(/\b\d{3,14}\b/g,''));
+ const sameKey=(a,b)=>Boolean(a&&a===b);
  for(const page of pages){const lines=page.lines||[],candidates=[];let overlap=0,max=18;
   if(previous?.section&&page.section){const shared=previous.section.top+previous.section.height-page.section.top;max=Math.max(1,Math.ceil(previous.lines.length*Math.max(0,shared)/previous.section.height)+1);}
-  for(let n=Math.min(max,result.length,lines.length);n>=1;n--)if(result.slice(-n).every((line,i)=>key(line)===key(lines[i])))candidates.push(n);
+  for(let n=Math.min(max,result.length,lines.length);n>=1;n--)if(result.slice(-n).every((line,i)=>sameKey(key(line),key(lines[i]))))candidates.push(n);
   if(candidates.length===1)overlap=candidates[0];else if(candidates.length>1){overlap=Math.min(...candidates);uncertain=true;}
   // Models may put a line total on the product row in one section and on its
   // rate continuation in the next. Align complete product sequences as well.
   if(result.length&&!overlap){
    const left=parseReceipt(result.join('\n')),right=parseReceipt(lines.join('\n')),matches=[];
-   const near=(a,b)=>{if(a===b)return true;if(a.length<12||a.length!==b.length)return false;return [...a].filter((c,i)=>c!==b[i]).length===1;};
-   const productKey=row=>key(row.name.replace(/\bH?MRJ\b/gi,'').replace(/\b\d{3,14}\b/g,''));
+   const near=(a,b)=>{
+    if(sameKey(a,b))return true;
+    const left=[...a],right=[...b];
+    return left.length>=12&&left.length===right.length&&left.filter((character,i)=>character!==right[i]).length===1;
+   };
    const same=(a,b)=>near(productKey(a),productKey(b))&&a.amount===b.amount&&(!a.itemNumber||!b.itemNumber||a.itemNumber===b.itemNumber)&&(!a.quantityKnown||!b.quantityKnown||a.qty===b.qty&&a.unit===b.unit);
    for(let n=Math.min(max,left.length,right.length);n>=2;n--)if(left.slice(-n).every((row,i)=>same(row,right[i])))matches.push(n);
    if(matches.length===1){
@@ -78,13 +83,12 @@ export function mergeTranscriptions(pages){
   // identical products alone cannot establish a safe boundary.
   if(result.length&&!overlap){
    const left=parseReceipt(result.join('\n')),right=parseReceipt(lines.join('\n')),matches=[];
-   const productKey=row=>key(row.name.replace(/\bH?MRJ\b/gi,'').replace(/\b\d{3,14}\b/g,''));
    // Physical line density is only an estimate: wrapped rates and a clipped
    // product can shift it by two products. Keep that allowance at the boundary.
    const boundaryMax=Math.min(18,max+2);
    for(let start=Math.max(0,left.length-boundaryMax);start<left.length;start++){
     let n=0;const anchors=new Set();
-    while(start+n<left.length&&n<Math.min(boundaryMax,right.length)&&productKey(left[start+n])===productKey(right[n])){if(left[start+n].amount===right[n].amount)anchors.add(productKey(right[n])+':'+right[n].amount);n++;}
+    while(start+n<left.length&&n<Math.min(boundaryMax,right.length)&&sameKey(productKey(left[start+n]),productKey(right[n]))){if(left[start+n].amount===right[n].amount)anchors.add(productKey(right[n])+':'+right[n].amount);n++;}
     if(n>=2&&anchors.size>=2&&left.length-start-n<=2)matches.push({start,n});
    }
    if(matches.length===1){const {start,n}=matches[0],text=lines.join('\n');let offset=0,found=true;

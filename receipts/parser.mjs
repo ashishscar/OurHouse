@@ -288,8 +288,61 @@ export function parseReceiptFields({label,amount:price,quantityLine=''}){
  if(row.measurementConflict){row.quantityKnown=false;row.warning='Two different package sizes were read in this product. Check the photo before selecting it.';}
  return row;
 }
+
+// This till prints count, description, unit price, line total and VAT.
+// Require the column headings before treating adjacent amounts as a table.
+function readDutchTill(source){
+ const lines=source.split(/\r?\n/).map(line=>line.trim());
+ const header=lines.findIndex(line=>/^aant\.?\s+omschr[i1]jving\s+prijs\s+bedrag$/i.test(line));
+ if(header<0)return null;
+ const rows=[],footer={};
+ let discounts=0,charges=0;
+ const product=/^(?:(\d{1,3})\s+)?(.+?)\s+([\dO]{1,7}[.,]{1,2}\d{2})\s+(\d{1,7}[.,]{1,2}\d{2})(?:\s+[1-3])?$/i;
+ const deposit=/^(?:1\s+)?statiegeld(?:\s+[\dO][.,]\d{2})?\s+([\dO][.,]\d{2})\s+([\dO][.,]\d{2})(?:\s+[1-3])?$/i;
+ const money=value=>Number(value.replace(/^O/i,'0').replace(/[.,]+/,'.'));
+ for(const line of lines.slice(header+1)){
+  const total=line.match(/^(\d{1,4})\s+totaal\s+(\d+[.,]\d{2})$/i);
+  if(total){
+   footer.productCount=Number(total[1]);
+   footer.total=amount(total[2]);
+   break;
+  }
+  if(/^(?:pinbetaling|\d+\s+zegels\s+vivo|jouw\s+voordeel)\b/i.test(line))continue;
+  const discount=line.match(/^korting\b.+?\s+[-−]\s*(\d+[.,]\d{2})(?:\s+[1-3])?$/i);
+  if(discount){discounts+=money(discount[1]);continue;}
+  if(/^(?:\d+\s+)?statiegeld\b/i.test(line)){
+   const charge=line.match(deposit);
+   if(charge&&money(charge[1])===money(charge[2]))charges+=money(charge[2]);
+   continue;
+  }
+  const match=line.match(product);
+  if(!match)continue;
+  const [,printedCount,label,rate,gross]=match;
+  const unitPrice=money(rate),lineTotal=money(gross);
+  if(!Number.isFinite(unitPrice)||!Number.isFinite(lineTotal))continue;
+  const row={...quantity(label),amount:lineTotal.toFixed(2),raw:line};
+  if(!validName(row.name,true)||/^korting\b/i.test(row.name))continue;
+  const count=printedCount?Number(printedCount):unitPrice===lineTotal?1:null;
+  if(!count||Math.round(count*unitPrice*100)!==Math.round(lineTotal*100)){
+   row.packCount=count||1;
+   if(count>1)applyRate(row,[null,String(count),undefined,unitPrice.toFixed(2)]);
+   row.quantityKnown=false;
+   row.warning='The quantity and unit price could not be confirmed. Check the photo before selecting this product.';
+  }else{
+   applyRate(row,[null,String(count),undefined,unitPrice.toFixed(2)]);
+   if(gross.match(/[.,]{2}/)||rate.match(/O|[.,]{2}/i)){
+    row.warning='A price contains an unclear printed character. Check the photo before selecting this product.';
+   }
+  }
+  if(rows.length<500)rows.push(row);
+ }
+ return rows.length>=2?{rows,footer,discounts,charges}:null;
+}
+
 export function parseReceipt(text){
  const source=String(text||'').slice(0,200000);
+ const dutchTill=readDutchTill(source);
+ if(dutchTill)return checkStockQuantities(dutchTill.rows);
  // The explicit IVA/PREZZO headers identify a separate VAT column. Its
  // one- or two-character code is not part of the product's printed name.
  const italianTaxColumn=/DESCRIZI(?:ONE|OME)/i.test(source)&&/IVA\s+PREZZ[O0]/i.test(source);
@@ -631,6 +684,9 @@ export function parseReceipt(text){
   if(rows.length>=500)break;
  }
  finishRate();
+ return checkStockQuantities(rows);
+}
+function checkStockQuantities(rows){
  return rows.map(row=>{
   const suspectPack=!row.packSize&&/(?:^|\s)(?:[IlS]\d{0,3}(?:KG|G|ML)|\d{1,3}X\d{1,4}[6@])\b/i.test(row.name);
   const implausible=(row.unit==='L'&&row.qty>100)||(row.unit==='kg'&&row.qty>250)||(row.unit==='ml'&&row.qty>100000)||(row.unit==='g'&&row.qty>250000);
@@ -640,7 +696,9 @@ export function parseReceipt(text){
 export function pantryReceipt(text){return parseReceipt(text).slice(0,500).map(row=>({...row,pick:false,confidence:'review'}));}
 export function expenseReceipt(text){return parseReceipt(text).map(({name,amount,raw})=>({name,amount,raw}));}
 export function auditReceipt(text,items=pantryReceipt(text)){
- const lines=String(text).split(/\r?\n/),footer={},warnings=[];let discounts=0,charges=0,depositPositions=0,purchaseDone=false;
+ const source=String(text),dutchTill=readDutchTill(source);
+ const lines=dutchTill?[]:source.split(/\r?\n/),footer=dutchTill?.footer||{},warnings=[];
+ let discounts=dutchTill?.discounts||0,charges=dutchTill?.charges||0,depositPositions=0,purchaseDone=false;
  for(const [index,raw] of lines.entries()){
   const line=raw.replace(/^[*\s]+/,''),p=splitPrice(line),discount=discountPrice(line);
   const printedLines=line.match(/^Nombre\s+de\s+lignes\s*:\s*(\d{1,4})\s*$/i);

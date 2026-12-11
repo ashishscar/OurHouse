@@ -137,6 +137,19 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  // box when the photo is tilted or warped. It never changes literal OCR text.
  const baseline=Number.isFinite(record.baseline_slope)&&Math.abs(record.baseline_slope)<1?record.baseline_slope:null;
  if(baseline!==null)for(const box of boxes){box.localSlope=box.slope;box.slope=baseline;}
+ // The Dutch headings establish which currency column owns the line total.
+ // Project the columns across the tilt before assigning those amounts.
+ const across=box=>box.x+(baseline||0)*box.y;
+ const unitHeading=boxes.find(box=>/^prijs$/i.test(box.text.trim()));
+ const totalHeading=boxes.find(box=>/^bedrag$/i.test(box.text.trim()));
+ const descriptionHeading=boxes.find(box=>/^aant\.?\s+omschr[i1]jving$/i.test(box.text.trim()));
+ const dutchTable=descriptionHeading&&unitHeading&&totalHeading&&
+  across(descriptionHeading)<across(unitHeading)&&across(unitHeading)<across(totalHeading)&&
+  [unitHeading,totalHeading].every(box=>Math.abs(projected(box,descriptionHeading.x)-descriptionHeading.y)<descriptionHeading.h);
+ if(dutchTable){
+  const boundary=(across(unitHeading)+across(totalHeading))/2;
+  for(const box of boxes)box.money=across(box)>boundary&&/^\s*[-−]?\d+[.,]{1,2}\d{2}(?:\s+[1-3])?\s*$/.test(box.text);
+ }
  const anchors=boxes.filter(b=>!b.money&&!fragments.has(b.index)&&Math.abs(b.slope)<1),prices=boxes.filter(b=>b.money);
  if(!anchors.length)return {lines:boxes.map(b=>b.text),observations:[],unmatched:prices.map(b=>b.index),ambiguous:[],assignments:[]};
  const xref=median(anchors.map(a=>a.x-a.width/2)),rows=[];
@@ -175,14 +188,15 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
   const priorTotal=prior?Math.round(Number(prior[1].replace(',','.'))*moneyValue(prior[2])):null;
   const hasAmount=/\d+[.,]\d{2}\s*[A-Z*]{0,3}$/.test(text)&&!text.includes('@')&&!multiplier;
   for(let j=0;j<m;j++){
-   const price=prices[j],negative=/[-−]/.test(price.text),promotion=/^(?:\d+\s+FOR\b|DISCOUNT\b|SAVINGS?\b|COUPON\b|(?:\d+\s+)?(?:TPD\s*\/|\/\s*\d))/i.test(text.trim());
+   const price=prices[j],negative=/[-−]/.test(price.text);
+   const promotion=/^(?:\d+\s+FOR\b|DISCOUNT\b|SAVINGS?\b|COUPON\b|(?:\d+\s+)?(?:TPD\s*\/|\/\s*\d))/i.test(text.trim())||dutchTable&&/^korting\b/i.test(text);
    if(negative&&!promotion)continue;
    // A sale notice is receipt metadata. A nearby positive amount still
    // belongs to a printed product row, even when the columns are slanted.
-   if(!negative&&/^FINAL\s+SALE\b/i.test(text))continue;
+   if(!negative&&(/^FINAL\s+SALE\b/i.test(text)||dutchTable&&(promotion||/^\d+\s+zegels\b/i.test(text))))continue;
    const labelRight=Math.max(...row.members.map(b=>b.x+b.width/2)),priceLeft=price.x-price.width/2;
    const descriptionDecimal=/^\d{3,14}\s+\D/.test(text)&&hasAmount&&!/[$₹£€]/.test(text)&&priceLeft-labelRight>a.h;
-   if(hasAmount&&!descriptionDecimal&&!(negative&&promotion))continue;
+   if(hasAmount&&!descriptionDecimal&&!(negative&&promotion)&&!dutchTable)continue;
    const slope=(a.slope+price.slope)/2,d=Math.abs(price.y-a.y-slope*(price.x-a.x))/Math.max(1,(a.h+price.h)/2);
    if(d>(negative&&promotion?3:threshold))continue;
    let w=(negative?4:3)-d,observed=moneyValue(price.text);

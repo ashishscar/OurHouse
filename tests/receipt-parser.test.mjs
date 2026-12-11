@@ -923,3 +923,26 @@ test('digital selfscan imports only basket rows and proves printed count by amou
  const mismatch=parseReceipt(text.replace('2*1,00 2.00','2*1,00 2.50'));
  assert.notEqual(mismatch[0].packCount,2);
 });
+
+test('Dutch till columns keep counts, item totals, discount and deposit separate',()=>{
+ const text=[
+  'Aant Omschrijving Prijs Bedrag',
+  '2 COURGETTE 0,72 1,44 1',
+  'KORTING COURGETTE -0,06 1',
+  '1 APPELS 1,15 1,12 1',
+  '1 STATIEGELD 0.15 0,15 0,15',
+  'Jouw voordeel 0,06',
+  '3 Totaal 2,65',
+  'PINBETALING 2,65',
+ ].join('\n');
+ const rows=parseReceipt(text);
+ assert.deepEqual(rows.map(row=>[row.name,row.amount,row.packCount,row.quantityKnown]),[
+  ['COURGETTE','1.44',2,true],['APPELS','1.12',1,false]
+ ]);
+ assert.match(rows[1].warning,/quantity and unit price/);
+ assert.equal(rows[0].raw,'2 COURGETTE 0,72 1,44 1');
+ const audit=auditReceipt(text,rows);
+ assert.deepEqual([audit.discounts,audit.charges,audit.total,audit.netSum,audit.productCount],['0.06','0.15','2.65','2.65',3]);
+ assert.equal(audit.warnings.length,1);
+ assert.equal(auditReceipt(text.replace('Aant Omschrijving Prijs Bedrag','OTHER MARKET')).productCount,undefined);
+});

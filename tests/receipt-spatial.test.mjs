@@ -187,3 +187,19 @@ test('digital selfscan boundaries cannot steal product prices across columns',()
   ['POMME PINK LADY','2.25',1],['PDT MICRO ON','2.00',2],['PAPIER TOILETTE','3.50',1]
  ]);
 });
+
+test('tilted Dutch table gives the product its gross amount before the stamp notice',()=>{
+ const cells=[
+  ['Aant Omschrijving',10,0,120],['Prijs',200,0,40],['Bedrag',290,0,50],
+  ['2 COURGETTE',10,24,100],['0,72',200,24,40],['1,44 1',290,24,50],
+  ['KORTING COURGETTE',10,48,125],['-0,06 1',290,48,50],
+  ['SLAGROOM',10,72,100],['1,34',200,72,40],['1,34',290,72,50],
+  ['3 zegels',10,96,85],['3 Totaal',10,120,85],['2,72',290,120,50],
+ ];
+ const slope=-.16;
+ const boxes=cells.map(([,x,y,w])=>quad(x,y+slope*x,w,14,slope));
+ const report=assembleSpatial({texts:cells.map(cell=>cell[0]),boxes,scores:cells.map(()=>.98),baseline_slope:slope});
+ assert.ok(report.lines.includes('SLAGROOM 1,34 1,34'));
+ assert.ok(report.lines.includes('3 zegels'));
+ assert.deepEqual(parseReceipt(report.lines.join('\n')).map(row=>[row.amount,row.packCount]),[['1.44',2],['1.34',1]]);
+});
