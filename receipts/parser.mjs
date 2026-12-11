@@ -27,6 +27,14 @@ function damagedTotalHeading(line){
  }
  return prior[target.length]===1;
 }
+function repeatedCountedTotal(line,nextLine){
+ const current=splitPrice(line),next=splitPrice(nextLine||'');
+ if(!current||!next||current.amount!==next.amount)return false;
+ const heading=current.body.match(/^([A-Z0-9]{5})\s*\[\d{1,4}\]$/i)?.[1]?.toUpperCase();
+ const repeated=next.body.match(/^(SUMME|TOTAL)(?:\s+W)?$/i)?.[1]?.toUpperCase();
+ if(!heading||!repeated)return false;
+ return [...heading].filter((character,i)=>character!==repeated[i]).length===1;
+}
 function frenchTableProduct(line){
  // Article / unit-price / quantity / line-total / tax-code tills put several
  // numbers on one physical row. The rightmost observed amount is the purchase
@@ -492,7 +500,7 @@ export function parseReceipt(text){
    if(repaired){applyRate(last,[null,String(count),weighedRate[2],repaired]);last.raw+='\n'+line;last.rateCorrection={read:weighedRate[3],reconciled:repaired};last.warning='The OCR unit price was reconciled with the printed weight and item amount. Check the photo before selecting it.';continue;}
    last.warning='The printed weight × unit price does not match this product amount. Enter the stock weight from the photo before selecting it.';last.unmatchedQuantity=line;continue;
   }
-  if(rows.length&&(/^(?:sub[\s-]*total|sous[\s-]*total|grand\s*total|total|summe)\b/i.test(line.replace(/^[*\s]+/,''))&&splitPrice(line)||rows.length>=5&&damagedTotalHeading(line)))break;
+  if(rows.length&&(/^(?:sub[\s-]*total|sous[\s-]*total|grand\s*total|total|summe)\b/i.test(line.replace(/^[*\s]+/,''))&&splitPrice(line)||repeatedCountedTotal(line,lines[lineIndex+1])||rows.length>=5&&damagedTotalHeading(line)))break;
   // French tills can print the amount due and contactless card charge before
   // the word TOTAL. These are payment records, never stock purchases.
   if(/^(?:montant\s+d[uû]|cb\s+(?:emv\s+)?sans\s+contact)\b/i.test(line)){

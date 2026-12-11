@@ -946,3 +946,12 @@ test('Dutch till columns keep counts, item totals, discount and deposit separate
  assert.equal(audit.warnings.length,1);
  assert.equal(auditReceipt(text.replace('Aant Omschrijving Prijs Bedrag','OTHER MARKET')).productCount,undefined);
 });
+
+test('an OCR-damaged counted total must agree with the following printed total',()=>{
+ const receipt=['ROT KOHL 2.70','BIO REIS 3.20','SUMNE [2] 5.90','SUMME 5.90'].join('\n');
+ const rows=parseReceipt(receipt);
+ assert.deepEqual(rows.map(row=>[row.name,row.amount]),[['ROT KOHL','2.70'],['BIO REIS','3.20']]);
+ assert.equal(auditReceipt(receipt,rows).netSum,'5.90');
+ const mismatch=parseReceipt(receipt.replace('SUMME 5.90','SUMME 6.00'));
+ assert.equal(mismatch.length,3);
+});
