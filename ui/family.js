@@ -201,21 +201,30 @@ openReceiptScan=async event=>{
    prepared=await OurHouseReceipts.prepare(file,job.controller.signal,{ai:job.ai});if(!current())return;
    let pages=[],fallbackWarning='';
    const readLocally=async indices=>{
-    await ReceiptScanner.deadline(loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'),16000,job.controller.signal);
+    let libraryReady;
     const cores=navigator.hardwareConcurrency||2,memory=navigator.deviceMemory;
     const concurrency=indices.length>=4&&cores>=4&&(memory===undefined||memory>=4)?2:1;
     return OurHouseReceipts.readLocalSections(indices,{
      signal:job.controller.signal,concurrency,
      createWorker:async()=>{
-      const creation=Tesseract.createWorker('eng');creation.then(worker=>{if(!current())void worker.terminate();}).catch(()=>{});
-      const worker=await ReceiptScanner.deadline(creation,20000,job.controller.signal);
+      libraryReady??=ReceiptScanner.deadline(loadScript('https://cdn.jsdelivr.net/npm/tesseract.js@5.1.1/dist/tesseract.min.js'),16000,job.controller.signal);
+      await libraryReady;
+      if(!current())throw Error('Scan cancelled.');
+      const creation=Tesseract.createWorker('eng');
+      const worker=await ReceiptScanner.deadline(creation,20000,job.controller.signal).catch(error=>{
+       void creation.then(lateWorker=>lateWorker.terminate()).catch(()=>{});
+       throw error;
+      });
       if(!current()){await worker.terminate();throw Error('Scan cancelled.');}
       try{if(worker.setParameters)await worker.setParameters({preserve_interword_spaces:'1',tessedit_pageseg_mode:'4',user_defined_dpi:'300'});}catch(error){await worker.terminate();throw error;}
       return worker;
      },
-     readPage:async(worker,index)=>{
+     preparePage:index=>{
       if(!current())throw Error('Scan cancelled.');
-      const photo=await prepared.page(index);
+      return prepared.page(index);
+     },
+     readPage:async(worker,_index,photo)=>{
+      if(!current())throw Error('Scan cancelled.');
       const result=await ReceiptScanner.deadline(worker.recognize(photo,{}, {text:true,blocks:true}),45000,job.controller.signal,()=>void worker.terminate());
       if(!current())throw Error('Scan cancelled.');
       return result.data;

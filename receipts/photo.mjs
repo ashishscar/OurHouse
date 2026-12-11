@@ -12,8 +12,10 @@ export async function prepareReceipt(file,signal,options={}){
   const plan=sectionPlan(source.width,source.height,{...options,horizontalCrop});
   return {source,plan,release,async page(index){
    if(signal?.aborted)throw Error('Scan cancelled.');const section=plan.sections[index],canvas=document.createElement('canvas');canvas.width=section.width;canvas.height=section.height;
-   const context=canvas.getContext('2d');if(!context)throw Error('Photo processing is unavailable on this device.');context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(image,section.left/plan.scale,section.top/plan.scale,section.width/plan.scale,section.height/plan.scale,0,0,canvas.width,canvas.height);
-   const blob=await ReceiptScanner.deadline(new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error('Photo processing failed.')),options.ai?'image/jpeg':'image/png',0.9)),10000,signal);canvas.width=canvas.height=1;return blob;
+   try{
+    const context=canvas.getContext('2d');if(!context)throw Error('Photo processing is unavailable on this device.');context.fillStyle='#fff';context.fillRect(0,0,canvas.width,canvas.height);context.drawImage(image,section.left/plan.scale,section.top/plan.scale,section.width/plan.scale,section.height/plan.scale,0,0,canvas.width,canvas.height);
+    return await ReceiptScanner.deadline(new Promise((resolve,reject)=>canvas.toBlob(value=>value?resolve(value):reject(Error('Photo processing failed.')),options.ai?'image/jpeg':'image/png',0.9)),10000,signal);
+   }finally{canvas.width=canvas.height=1;}
   }};
  }catch(error){release();throw error;}
 }
