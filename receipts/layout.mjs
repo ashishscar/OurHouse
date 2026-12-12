@@ -64,7 +64,9 @@ export function mergeTranscriptions(pages){
   // Models may put a line total on the product row in one section and on its
   // rate continuation in the next. Align complete product sequences as well.
   if(result.length&&!overlap){
-   const left=parseReceipt(result.join('\n')),right=parseReceipt(lines.join('\n')),matches=[];
+   const left=parseReceipt(result.join('\n'));
+   const rightText=lines.join('\n'),right=parseReceipt(rightText);
+   const matches=[];
    const near=(a,b)=>{
     if(sameKey(a,b))return true;
     const left=[...a],right=[...b];
@@ -74,29 +76,29 @@ export function mergeTranscriptions(pages){
    for(let n=Math.min(max,left.length,right.length);n>=2;n--)if(left.slice(-n).every((row,i)=>same(row,right[i])))matches.push(n);
    if(matches.length===1){
     const n=matches[0],anchors=right.slice(0,n).map(r=>key(r.name)+':'+r.amount);
-    if(new Set(anchors).size>=2){let offset=0,found=true;const text=lines.join('\n');for(const row of right.slice(0,n)){const at=text.indexOf(row.raw,offset);if(at<0){found=false;break;}offset=at+row.raw.length;}if(found)overlap=text.slice(0,offset).split('\n').length;}
+    if(new Set(anchors).size>=2){let offset=0,found=true;for(const row of right.slice(0,n)){const at=rightText.indexOf(row.raw,offset);if(at<0){found=false;break;}offset=at+row.raw.length;}if(found)overlap=rightText.slice(0,offset).split('\n').length;}
    }
+   // A partially read last product or a disagreeing amount must not prevent
+   // matching the other complete products at this physical boundary. Require
+   // two different name+amount anchors and one unambiguous alignment. Repeated
+   // identical products alone cannot establish a safe boundary.
+   if(!overlap){
+    const matches=[];
+    // Physical line density is only an estimate: wrapped rates and a clipped
+    // product can shift it by two products. Keep that allowance at the boundary.
+    const boundaryMax=Math.min(18,max+2);
+    for(let start=Math.max(0,left.length-boundaryMax);start<left.length;start++){
+     let n=0;const anchors=new Set();
+     while(start+n<left.length&&n<Math.min(boundaryMax,right.length)&&sameKey(productKey(left[start+n]),productKey(right[n]))){if(left[start+n].amount===right[n].amount)anchors.add(productKey(right[n])+':'+right[n].amount);n++;}
+     if(n>=2&&anchors.size>=2&&left.length-start-n<=2)matches.push({start,n});
+    }
+    if(matches.length===1){const {start,n}=matches[0];let offset=0,found=true;
+     for(const row of right.slice(0,n)){const at=rightText.indexOf(row.raw,offset);if(at<0){found=false;break;}offset=at+row.raw.length;}
+     if(found){overlap=rightText.slice(0,offset).split('\n').length;for(let i=0;i<n;i++){const a=left[start+i],b=right[i];if(a.amount!==b.amount||a.quantityKnown&&b.quantityKnown&&(a.qty!==b.qty||a.unit!==b.unit))conflicts=true;}uncertain=uncertain||conflicts;}
+    }
+   }
+   if(!overlap&&left.length&&right.length)uncertain=true;
   }
-  // A partially read last product or a disagreeing amount must not prevent
-  // matching the other complete products at this physical boundary. Require
-  // two different name+amount anchors and one unambiguous alignment. Repeated
-  // identical products alone cannot establish a safe boundary.
-  if(result.length&&!overlap){
-   const left=parseReceipt(result.join('\n')),right=parseReceipt(lines.join('\n')),matches=[];
-   // Physical line density is only an estimate: wrapped rates and a clipped
-   // product can shift it by two products. Keep that allowance at the boundary.
-   const boundaryMax=Math.min(18,max+2);
-   for(let start=Math.max(0,left.length-boundaryMax);start<left.length;start++){
-    let n=0;const anchors=new Set();
-    while(start+n<left.length&&n<Math.min(boundaryMax,right.length)&&sameKey(productKey(left[start+n]),productKey(right[n]))){if(left[start+n].amount===right[n].amount)anchors.add(productKey(right[n])+':'+right[n].amount);n++;}
-    if(n>=2&&anchors.size>=2&&left.length-start-n<=2)matches.push({start,n});
-   }
-   if(matches.length===1){const {start,n}=matches[0],text=lines.join('\n');let offset=0,found=true;
-    for(const row of right.slice(0,n)){const at=text.indexOf(row.raw,offset);if(at<0){found=false;break;}offset=at+row.raw.length;}
-    if(found){overlap=text.slice(0,offset).split('\n').length;for(let i=0;i<n;i++){const a=left[start+i],b=right[i];if(a.amount!==b.amount||a.quantityKnown&&b.quantityKnown&&(a.qty!==b.qty||a.unit!==b.unit))conflicts=true;}uncertain=uncertain||conflicts;}
-   }
-  }
-  if(result.length&&!overlap&&parseReceipt(result.join('\n')).length&&parseReceipt(lines.join('\n')).length)uncertain=true;
   result.push(...lines.slice(overlap));previous=page;
  }
  return {lines:result,uncertain,conflicts};

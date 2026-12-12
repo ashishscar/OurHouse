@@ -159,9 +159,8 @@ function labelKey(value){return String(value||'').normalize('NFKC').toUpperCase(
 function catalogTermsMatch(entry,printed){
  return entry.terms.every(term=>printed.has(term))&&(!entry.strictLabel||[...printed].every(term=>entry.terms.includes(term)));
 }
-function costcoEvidence(receiptText){
+function costcoEvidence(receiptText,lines,first){
  if(/^\s*COSTCO(?:\s+WHOLESALE)?\b/im.test(receiptText))return true;
- const lines=String(receiptText||'').split(/\r?\n/),first=lines.find(line=>line.trim())||'';
  // An identified different merchant rules out this retailer's SKU catalog.
  if(/\b(?:store|supermarket|market|mart|no frills|canadian tire|walmart|target)\b/i.test(first))return false;
  // Cropped or faint logos are common. Two independent SKU-plus-label matches
@@ -179,20 +178,18 @@ function catalogMatch(row,retailer){
  const printed=new Set(labelKey(row.receiptName||row.name).replace(/\bCRLSH\b/g,'CRUSH').split(' '));
  return catalogTermsMatch(entry,printed)?entry:null;
 }
-function merchantProduct(receiptName,receiptText){
- const opening=String(receiptText||'').split(/\r?\n/).slice(0,5).map(line=>line.trim());
+function merchantProduct(receiptName,colesLogo,merchant){
  // Coles prints its own brand on every product after a standalone store logo.
  // Require that logo on this receipt; a word at the start of a product alone
  // is not enough evidence to discard it.
- if(opening.some(line=>/^Coles$/i.test(line))&&/^COLES\s+/i.test(receiptName)){
+ if(colesLogo&&/^COLES\s+/i.test(receiptName)){
   const product=receiptName.replace(/^COLES\s+/i,'').replace(/^SIMPLY\s+(?=LENTILS\b)/i,'');
   if(receiptSection(product))return product[0].toUpperCase()+product.slice(1).toLowerCase();
  }
- const header=String(receiptText||'').split(/\r?\n/).find(line=>line.trim())||'';
- if(/\d+[.,]\d{2}\s*(?:[A-Z*]{0,2})?\s*$/i.test(header)||!/\b(?:grocer(?:y|ies)|market|mart|supermarket|store|wholesale|foodmart)\b/i.test(header))return '';
- const merchant=labelKey(header).split(' '),printed=String(receiptName||'').trim().split(/\s+/);
+ if(merchant.length<2)return '';
+ const printed=String(receiptName||'').trim().split(/\s+/);
  const tokens=labelKey(receiptName).split(' ');
- if(merchant.length<2||printed.length!==tokens.length)return '';
+ if(printed.length!==tokens.length)return '';
  for(let count=Math.min(merchant.length,printed.length-1);count>=2;count--){
   if(!merchant.slice(0,count).every((word,i)=>word===tokens[i]))continue;
   const product=printed.slice(count).join(' ').replace(/\s+\d+(?:[.,]\d+)?\s*(?:kg|g|gm|lb|l|ml|pcs?)\.?$/i,'').trim();
@@ -306,7 +303,10 @@ function repeatedNames(items){
  return items;
 }
 export function identifyReceiptItems(rows,annotations=[],receiptText=''){
- const retailer=costcoEvidence(receiptText)?'costco':/^\s*Walmart\b/i.test(String(receiptText).split(/\r?\n/).find(line=>line.trim())||'')?'walmart':/^\s*LCB[O0]\b/i.test(String(receiptText).split(/\r?\n/).find(line=>line.trim())||'')?'lcbo':'';
+ const lines=String(receiptText||'').split(/\r?\n/),header=lines.find(line=>line.trim())||'';
+ const retailer=costcoEvidence(receiptText,lines,header)?'costco':/^\s*Walmart\b/i.test(header)?'walmart':/^\s*LCB[O0]\b/i.test(header)?'lcbo':'';
+ const colesLogo=lines.slice(0,5).some(line=>/^Coles$/i.test(line.trim()));
+ const merchant=/\b(?:grocer(?:y|ies)|market|mart|supermarket|store|wholesale|foodmart)\b/i.test(header)&&!/\d+[.,]\d{2}\s*(?:[A-Z*]{0,2})?\s*$/i.test(header)?labelKey(header).split(' '):[];
  const italianColumns=/DESCRIZI(?:ONE|OME)/i.test(receiptText)&&/IVA\s+PREZZ[O0]/i.test(receiptText);
  return repeatedNames(reconcileRepeatedLabels(rows).map(row=>{
   const receiptName=row.receiptName||row.name,physical=String(row.raw||'').split('\n').map(s=>s.trim()),matches=annotations.filter(a=>physical.includes(a.source));
@@ -316,7 +316,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   // plant-based; "meat" describes its intended dish, not its ingredients.
   // The exception must not extend to unverified meat-flavoured products.
   const plantBasedSeasoning=/^TOMAX STEAM MEAT 5 SPICES PDR$/i.test(receiptName)?{name:'Five-spice powder',section:'kitchen',source:'https://www.tomax.com.tw/product/ins.php?index_id=134'}:null;
-  const verified=catalog&&(!clear||clear===catalog.section)?catalog:plantBasedSeasoning,merchantName=merchantProduct(receiptName,receiptText);
+  const verified=catalog&&(!clear||clear===catalog.section)?catalog:plantBasedSeasoning,merchantName=merchantProduct(receiptName,colesLogo,merchant);
   const name=/^SURATI\s+BHINDI$/i.test(receiptName)?'Bhindi':verified?verified.name:merchantName||(suggestions.length===1?suggestions[0].trim():row.repeatedName||normalizedReceiptName(receiptName,italianColumns));
   const sections=[...new Set(matches.map(a=>a.section==='pantry'?'kitchen':a.section==='household'?'household':'').filter(Boolean))];
   // A clear printed product type wins over a contradictory model category.
