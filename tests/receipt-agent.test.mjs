@@ -80,6 +80,15 @@ test('streamed label strings do not inflate the line progress count',async()=>{
  const stream=new ReadableStream({start(c){c.enqueue(encoder.encode(raw));c.close();}});await receiptStream(stream,n=>progress.push(n));assert.deepEqual(progress,[2]);
 });
 
+test('an empty transcription triggers on-device fallback for streamed and ordinary reads',async()=>{
+ const {store,env}=setup();
+ env.RECEIPT_AI.run=async()=>({response:{lines:[],labels:[]}});
+ await assert.rejects(()=>readReceiptSection(store,'synthetic-user',env,body),e=>e.code==='AI_UNAVAILABLE');
+ const response=await readReceiptSection(store,'synthetic-user',env,{...body,stream:true,productLabels:true});
+ const events=(await response.text()).trim().split('\n').map(JSON.parse);
+ assert.equal(events.at(-1).code,'AI_UNAVAILABLE');
+ assert.ok(events.every(event=>event.type!=='result'));
+});
 test('a named product section without line totals requests fallback instead of silently losing every product',async()=>{
  const {store,env}=setup();env.RECEIPT_AI.run=async()=>({response:JSON.stringify({lines:['BRANDX RICE 1KG','3 @ $2.00','BRANDX TEA 100G'],labels:[{line:0,shortName:'Rice',section:'pantry'},{line:2,shortName:'Tea',section:'pantry'}]})});
  await assert.rejects(()=>readReceiptSection(store,'synthetic-user',env,{...body,productLabels:true}),e=>e.code==='AI_UNAVAILABLE');

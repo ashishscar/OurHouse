@@ -239,10 +239,27 @@ openReceiptScan=async event=>{
     });
    };
    if(job.ai){
-    let cursor=0,completed=0;pages=new Array(prepared.plan.sections.length);
-    if(pages.length<=24){await Promise.all(Array.from({length:Math.min(4,pages.length)},async()=>{while(cursor<pages.length&&current()){
-     const i=cursor++;try{const photo=await prepared.page(i);if(!current())return;const sectionResult=await receiptAISection(photo,job,lines=>{if(current())$('receiptReadProgress').textContent='Receipt AI · section '+(i+1)+' of '+pages.length+(lines?' · '+lines+' lines read…':' · reading…');});pages[i]={...sectionResult,section:prepared.plan.sections[i]};completed++;if(current())$('receiptReadProgress').textContent='Receipt AI read '+completed+' of '+pages.length+' sections…';}catch{pages[i]=null;}
-    }}));}else pages.fill(null);
+    let cursor=0,completed=0,limited=false;
+    pages=new Array(prepared.plan.sections.length).fill(null);
+    if(pages.length<=24){
+     await Promise.all(Array.from({length:Math.min(4,pages.length)},async()=>{
+      while(cursor<pages.length&&!limited&&current()){
+       const i=cursor++;
+       try{
+        const photo=await prepared.page(i);
+        if(limited||!current())return;
+        const sectionResult=await receiptAISection(photo,job,lines=>{
+         if(current())$('receiptReadProgress').textContent='Receipt AI · section '+(i+1)+' of '+pages.length+(lines?' · '+lines+' lines read…':' · reading…');
+        });
+        pages[i]={...sectionResult,section:prepared.plan.sections[i]};
+        completed++;
+        if(current())$('receiptReadProgress').textContent='Receipt AI read '+completed+' of '+pages.length+' sections…';
+       }catch(error){
+        if(error?.code==='AI_LIMIT'||error?.code==='RATE')limited=true;
+       }
+      }
+     }));
+    }
     if(!current())return;
     const missing=pages.map((page,i)=>page?null:i).filter(i=>i!==null);
     if(missing.length){
