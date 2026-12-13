@@ -18,6 +18,18 @@ test('a malformed result is a failed receipt; equal-price unrelated products do 
  const score=evaluateReceipt(e,{rows:[product('DISH SOAP','2.99','','Dish soap','h')]});
  assert.equal(score.matched,0);assert.equal(score.extra,1);assert.equal(score.missing,1);
 });
+test('whole-receipt evaluation preserves letters and accents in printed product labels',()=>{
+ const original={rows:[product('МОЛОКО'),product('CAFÉ'),product('CRÈME')]};
+ const different={rows:[product('УТЮГ'),product('CAFE'),product('CREME')]};
+ const score=evaluateReceipt(original,different);
+ assert.equal(score.matched,2);
+ assert.equal(score.missing,1);
+ assert.equal(score.extra,1);
+ assert.equal(score.labelExact,0);
+ assert.equal(score.nameExact,0);
+ const same={rows:[product('молоко'),product('Cafe\u0301'),product('Crème')]};
+ assert.equal(evaluateReceipt(original,same).exactExtraction,true);
+});
 test('whole-receipt evaluation spans many bounded sections without collapsing repeated purchases',()=>{
  const rows=Array.from({length:220},(_,i)=>product(i%2?'RED APPLE':'GREEN APPLE'));
  const score=evaluateReceipt({rows},{rows});assert.equal(score.matched,220);assert.equal(score.allFieldsExact,220);

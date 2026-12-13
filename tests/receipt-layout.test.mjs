@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sectionPlan,receiptLines} from '../receipts/layout.mjs';
+import {sectionPlan,receiptLines,mergeTranscriptions} from '../receipts/layout.mjs';
 import {pantryReceipt} from '../receipts/parser.mjs';
 
 test('long warehouse receipt sections retain readable width and cover the whole photo',()=>{
@@ -49,4 +49,11 @@ test('real OCR word spacing around price decimals stays separate from quantities
  const items=pantryReceipt('100001 KS BASMATI RICE 5kg 12. 99\n100002 CASHEWS 1kg 12 .99\n100003 TOFU 400g 12 . 99 E');
  assert.equal(items.length,3);assert.deepEqual(items.map(i=>i.amount),['12.99','12.99','12.99']);
  assert.deepEqual(items.map(i=>i.qty),[5,1,400]);assert.deepEqual(items.map(i=>i.name),['KS BASMATI RICE','CASHEWS','TOFU']);
+});
+
+test('overlapping sections retain different printed names even when their prices match',()=>{
+ const first=['青江菜 3.99','紅蘿蔔 4.99'];
+ const second=['白蘿蔔 3.99','地瓜葉 4.99'];
+ assert.deepEqual(mergeTranscriptions([{lines:first},{lines:second}]).lines,[...first,...second]);
+ assert.deepEqual(mergeTranscriptions([{lines:first},{lines:[...first,...second]}]).lines,[...first,...second]);
 });

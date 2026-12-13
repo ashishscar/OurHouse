@@ -70,6 +70,45 @@ test('correcting one OCR label preserves prior import IDs without colliding with
  }finally{h.close();}
 });
 
+test('a receipt AI quota response keeps in-flight successes and reads every remaining section locally',async()=>{
+ const h=harness({signedIn:true,household:true});
+ try{
+  await settle();
+  const w=h.w;
+  const sections=Array.from({length:12},(_,i)=>({top:i*960,height:1200,width:720}));
+  w.OurHouseReceipts.prepare=async()=>({source:{width:720,height:11760},plan:{sections},page:async i=>i,release(){}});
+  w.URL.createObjectURL=()=>'blob:synthetic-long-receipt';
+  w.ReceiptScanner.fingerprint=async()=>'synthetic-quota-scan';
+  w.ReceiptScanner.base64=async i=>String(i);
+  w.eval('loadScript=async()=>{}');
+  const cloud=[],local=[];
+  const line=i=>'RICE '+(i+1)+'.00';
+  w.Tesseract={createWorker:async()=>({recognize:async i=>{local.push(i);return {data:{text:line(i)}};},terminate:async()=>{}})};
+  const original=w.fetch;
+  let resume;
+  const quotaSent=new Promise(resolve=>{resume=resolve;});
+  w.fetch=async(url,options)=>{
+   if(url!=='/api/secure/receipt-read')return original(url,options);
+   const i=Number(JSON.parse(options.body).image);
+   cloud.push(i);
+   if(i===0){
+    // Let the three already-started reads complete after the limit arrives.
+    return {ok:false,status:429,json:async()=>{setTimeout(resume,0);return {code:'AI_LIMIT',error:'Daily limit'};}};
+   }
+   await quotaSent;
+   return Response.json({lines:[line(i)]});
+  };
+  const opened=w.openReceiptScan({target:{files:[{}],value:''}});
+  w.answerReceiptConsent(true);
+  await opened;
+  assert.deepEqual(cloud,[0,1,2,3]);
+  assert.deepEqual(local.sort((a,b)=>a-b),[0,4,5,6,7,8,9,10,11]);
+  const review=w.eval('scanReview');
+  assert.deepEqual(Array.from(review,x=>x.amount),sections.map((_,i)=>(i+1)+'.00'));
+  assert.deepEqual(h.errors,[]);
+ }finally{h.close();}
+});
+
 test('receipt AI asks first consent, remembers the account choice, is cached only within the current account, and never preselects products',async()=>{
  const h=harness({signedIn:true,household:true});try{await settle();const w=h.w;let calls=0;assert.equal(w.document.getElementById('receiptUseAI').checked,true);w.OurHouseReceipts.prepare=async(_file,_signal,options)=>{assert.equal(options.ai,true);return {source:{width:720,height:1280},plan:{sections:[{}]},page:async()=>({}),release(){}};};w.URL.createObjectURL=()=>"blob:synthetic-ai";w.ReceiptScanner.fingerprint=async()=>"synthetic-ai-scan";w.ReceiptScanner.base64=async()=>"synthetic-image";w.TextDecoder=TextDecoder;const original=w.fetch;w.fetch=async(url,options)=>{if(url==='/api/secure/receipt-read'){calls++;const body=JSON.parse(options.body);assert.equal(body.consent,'cloudflare-receipt-ai-v1');assert.equal(body.image,'synthetic-image');return new Response(JSON.stringify({type:'progress',lines:2})+'\n'+JSON.stringify({type:'result',lines:['FLOUR 2kg','3 @ $4.00 $12.00','TOTAL $12.00','Number of products: 3']})+'\n',{headers:{'content-type':'application/x-ndjson'}});}return original(url,options);};
  const first=w.openReceiptScan({target:{files:[{}],value:''}});assert.equal(w.document.getElementById('receiptConsentDialog').open,true);assert.equal(calls,0);w.answerReceiptConsent(true);await first;assert.equal(calls,1);assert.equal(w.document.querySelector('[aria-label="Quantity 1"]').value,'6');assert.equal(w.document.querySelectorAll('#scanReviewList input[type=checkbox]:checked').length,0);assert.match(w.document.getElementById('scanReceiptDetails').textContent,/Cloudflare receipt AI/);
