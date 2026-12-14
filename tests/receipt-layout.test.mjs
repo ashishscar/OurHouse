@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import {sectionPlan,receiptLines,mergeTranscriptions} from '../receipts/layout.mjs';
+import {sectionPlan,receiptLines,mergeTranscriptions,receiptPaperBounds} from '../receipts/layout.mjs';
 import {pantryReceipt} from '../receipts/parser.mjs';
 
 test('long warehouse receipt sections retain readable width and cover the whole photo',()=>{
@@ -24,6 +24,20 @@ test('uncertain paper bounds retain the full image and the local OCR plan stays 
  assert.deepEqual(sectionPlan(4000,6000,{ai:true}),sectionPlan(4000,6000,{ai:true,horizontalCrop:null}));
  assert.deepEqual(sectionPlan(4000,6000),sectionPlan(4000,6000,{horizontalCrop:{left:1200,width:1000}}));
  assert.throws(()=>sectionPlan(4000,6000,{ai:true,horizontalCrop:{left:3900,width:200}}),/Invalid receipt paper/);
+});
+
+test('a shadow covering one receipt column keeps the full width in either direction',()=>{
+ const width=256,height=192;
+ for(const shadowOnLeft of [false,true]){
+  const data=new Uint8ClampedArray(width*height*4);
+  for(let y=0;y<height;y++)for(let x=0;x<width;x++){
+   const column=shadowOnLeft?width-1-x:x;
+   const value=column<172?228:(y%18<4&&column>194&&column<236?44:139);
+   const pixel=(y*width+x)*4;
+   data.set([value,value,value,255],pixel);
+  }
+  assert.equal(receiptPaperBounds({data,width,height}),null);
+ }
 });
 
 test('a 90-product Costco-style receipt pairs separated name and price columns and preserves repeated purchases',()=>{

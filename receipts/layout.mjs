@@ -23,7 +23,9 @@ export function receiptPaperBounds({data,width,height}){
  for(let y=Math.floor(height*.1);y<height*.9;y+=2){let start=-1,last=-1,best=null;for(let x=0;x<width;x++){const i=(y*width+x)*4;if(neutral(i)&&light(i)>threshold){if(start<0)start=x;last=x;}if(start>=0&&(x-last>5||x===width-1)){const n=last-start+1;if(n>width*.25&&start<width*.7&&last>width*.3&&(!best||n>best[1]-best[0]))best=[start,last+1];start=-1;}}if(best)bounds.push(best);}
  if(bounds.length<height*.24)return null;
  const left=Math.max(0,Math.floor(Math.min(...bounds.map(b=>b[0]))-width*.07)),right=Math.min(width,Math.ceil(Math.max(...bounds.map(b=>b[1]))+width*.07));
- return right-left<width*.9?{left,width:right-left}:null;
+ // A light band touching the frame can be one side of a shadowed receipt.
+ // Require visible margins on both sides before removing any columns.
+ return left>0&&right<width&&right-left<width*.9?{left,width:right-left}:null;
 }
 function wordsOf(data){
  if(data.words?.length)return data.words;
