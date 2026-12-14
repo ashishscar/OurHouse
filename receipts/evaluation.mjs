@@ -2,19 +2,29 @@ import {validateReceiptRows} from './structured.mjs';
 import {parseReceiptFields} from './parser.mjs';
 
 const product=row=>['p','h','u'].includes(row[4]);
-const norm=text=>text.normalize('NFKC').toUpperCase().replace(/[^A-Z0-9]+/g,' ').trim();
+const norm=text=>text.normalize('NFKC').toUpperCase().normalize('NFC').replace(/[^\p{L}\p{M}\p{N}]+/gu,' ').trim();
 function similarity(a,b){
- a=norm(a);b=norm(b);if(a===b)return 1;
- let previous=Array.from({length:b.length+1},(_,i)=>i);
- for(let i=1;i<=a.length;i++){const current=[i];for(let j=1;j<=b.length;j++)current[j]=Math.min(current[j-1]+1,previous[j]+1,previous[j-1]+(a[i-1]===b[j-1]?0:1));previous=current;}
- return 1-previous[b.length]/Math.max(a.length,b.length,1);
+ if(!a||!b)return 0;
+ if(a===b)return 1;
+ const left=Array.from(a),right=Array.from(b);
+ let previous=Array.from({length:right.length+1},(_,i)=>i);
+ for(let i=1;i<=left.length;i++){
+  const current=[i];
+  for(let j=1;j<=right.length;j++){
+   current[j]=Math.min(current[j-1]+1,previous[j]+1,previous[j-1]+(left[i-1]===right[j-1]?0:1));
+  }
+  previous=current;
+ }
+ return 1-previous[right.length]/Math.max(left.length,right.length);
 }
 // Order-constrained alignment preserves repeated purchases; equal prices alone
 // never identify a product. Keep the threshold fixed before candidate evaluation.
 export function alignReceiptRows(expected,predicted){
+ const expectedLabels=expected.map(row=>norm(row[0]));
+ const predictedLabels=predicted.map(row=>norm(row[0]));
  const n=expected.length,m=predicted.length,score=Array.from({length:n+1},()=>Array(m+1).fill(0)),direction=Array.from({length:n+1},()=>Array(m+1).fill(''));
  for(let i=1;i<=n;i++)for(let j=1;j<=m;j++){
-  const same=similarity(expected[i-1][0],predicted[j-1][0]);
+  const same=similarity(expectedLabels[i-1],predictedLabels[j-1]);
   let best=score[i-1][j],move='up';if(score[i][j-1]>best){best=score[i][j-1];move='left';}
   const match=score[i-1][j-1]+2+same+(expected[i-1][1]===predicted[j-1][1]?.1:0);
   if(same>=.6&&match>best){best=match;move='match';}score[i][j]=best;direction[i][j]=move;

@@ -20,9 +20,36 @@ async function active(config){const deployments=JSON.parse(await command([wrangl
 async function upload(config){const output=await command([wrangler,'versions','upload','--config',config,'--message','OurHouse release '+RELEASE+'; staged and gated'],{capture:true});process.stdout.write(output);const id=output.match(/Version ID:\s*([a-f0-9-]{36})/i)?.[1];if(!id)throw Error('Cloudflare did not return a candidate version ID');return id;}
 async function deploy(config,id,message,dry=false){if(!/^[a-f0-9-]{36}$/.test(id||''))throw Error('Invalid recorded version');await command([wrangler,'versions','deploy',id+'@100','--config',config,'--yes','--message',message,...(dry?['--dry-run']:[])]);}
 export async function waitForRelease(probe,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),attempts=8){let observed='unavailable';for(let attempt=0;attempt<attempts;attempt++){try{const response=await probe(),health=await response.json();observed=String(response.status)+' / release '+String(health.release);if(response.status===200&&health.ok===true&&health.release===RELEASE)return;}catch{}if(attempt<attempts-1)await pause(1000);}throw Error('Production health/release check failed (observed '+observed+', expected '+RELEASE+')');}
-export async function publicSmoke(){const origin='https://ourhouse.ashishpatelaaa0.workers.dev';await waitForRelease(()=>fetch(origin+'/api/health',{cache:'no-store',signal:AbortSignal.timeout(5000)}));
- const html=await(await fetch(origin+'/')).text(),local=readFileSync('public/app-shell.html','utf8');for(const url of [...local.matchAll(/(?:src|href)="(\/assets\/[^"?]+)/g)].map(m=>m[1])){const remote=await fetch(origin+url),bytes=Buffer.from(await remote.arrayBuffer());if(remote.status!==200||!bytes.equals(readFileSync('public'+url)))throw Error('Production public asset integrity check failed');}if(!html.includes('ourhouse-features.js')||!html.includes('ourhouse-metrics.js'))throw Error('Production startup scripts were not published');
- const rejected=await fetch(origin+'/api/performance',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({metrics:[{metric:'SYNC',bucket:'FAST',count:1}]})});if(rejected.status!==401)throw Error('Anonymous performance mutation was not rejected');return {passed:true,checkedAt:new Date().toISOString(),release:RELEASE};}
+export async function publicSmoke(fetcher=fetch){
+ const origin='https://ourhouse.ashishpatelaaa0.workers.dev';
+ const readPublic=url=>fetcher(origin+url,{cache:'no-store',signal:AbortSignal.timeout(5000)});
+ await waitForRelease(()=>readPublic('/api/health'));
+ const shell=await readPublic('/');
+ if(shell.status!==200)throw Error('Production app shell was not published');
+ const html=await shell.text();
+ const local=readFileSync('public/app-shell.html','utf8');
+ // The receipt script is served outside /assets/ and its cache version is
+ // part of the URL installed clients load. Check the shell and that exact URL.
+ const receiptScript=/<script\b[^>]*\ssrc="(\/ourhouse-receipts\.js(?:\?[^"#]*)?)"/g;
+ const expectedReceipt=[...local.matchAll(receiptScript)];
+ const liveReceipt=[...html.matchAll(receiptScript)];
+ if(expectedReceipt.length!==1||liveReceipt.length!==1||liveReceipt[0][1]!==expectedReceipt[0][1]){
+  throw Error('Production receipt bundle reference does not match the prepared shell');
+ }
+ const assets=[...new Set([...local.matchAll(/(?:src|href)="(\/assets\/[^"?]+)/g)].map(match=>match[1]))];
+ assets.push(expectedReceipt[0][1]);
+ for(const url of assets){
+  const remote=await readPublic(url);
+  const filename=new URL(url,origin).pathname;
+  if(remote.status!==200||!Buffer.from(await remote.arrayBuffer()).equals(readFileSync('public'+filename))){
+   throw Error('Production public asset integrity check failed: '+url);
+  }
+ }
+ if(!html.includes('ourhouse-features.js')||!html.includes('ourhouse-metrics.js'))throw Error('Production startup scripts were not published');
+ const rejected=await fetcher(origin+'/api/performance',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({metrics:[{metric:'SYNC',bucket:'FAST',count:1}]})});
+ if(rejected.status!==401)throw Error('Anonymous performance mutation was not rejected');
+ return {passed:true,checkedAt:new Date().toISOString(),release:RELEASE};
+}
 async function main(){const [mode,arg]=process.argv.slice(2);prepareDeployment();isolated();if(mode==='validate'){
   await command(['scripts/prepare-ui.mjs']);const tests=readdirSync('tests').filter(file=>file.endsWith('.test.mjs')).map(file=>'tests/'+file);await command(['--test',...tests]);await command(['node_modules/typescript/bin/tsc','--noEmit']);await command(['scripts/run-framework.mjs','build']);
   const htmlBytes=Buffer.byteLength(readFileSync('public/app-shell.html'));if(htmlBytes>90000)throw Error('Startup HTML exceeded the 90 KB budget');for(const config of [appConfig,careConfig,'staging/wrangler.json'])await command([wrangler,'deploy','--dry-run','--config',config]);const fingerprint=buildFingerprint();writeFileSync('staging/build-meta.mjs',"// Generated by the release gate; public build hash only.\nexport const stagingBuild='"+fingerprint+"';\n");save({release:RELEASE,fingerprint,validated:true,validatedAt:new Date().toISOString(),htmlBytes});console.log('Local release gates passed. Production remains unchanged.');
