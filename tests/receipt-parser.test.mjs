@@ -955,3 +955,26 @@ test('an OCR-damaged counted total must agree with the following printed total',
  const mismatch=parseReceipt(receipt.replace('SUMME 5.90','SUMME 6.00'));
  assert.equal(mismatch.length,3);
 });
+
+test('a damaged count price uses only digits proved by an independent amount',()=>{
+ const rows=parseReceipt('OAT FLOUR 250G\n4 @ $t.27 17.08');
+ assert.equal(rows.length,1);assert.equal(rows[0].qty,1000);
+ assert.equal(rows[0].unit,'g');assert.equal(rows[0].unitPrice,'4.27');
+ assert.match(rows[0].raw,/\$t\.27/);assert.ok(rows[0].warning);
+ for(const disputed of ['4 @ $t.28 17.08','4 @ $t.27 17.09','4 @ $t.?? 17.08']){
+  assert.equal(parseReceipt('OAT FLOUR 250G\n'+disputed).length,0);
+ }
+});
+
+test('a detached produce amount requires matching unit rates and both adjacent totals',()=>{
+ const first='PEARS\n1.500 kg @ $3.12/kg 4.68';
+ const rest='6.24\n2.000 kg @ $3.17/kg\n1.250 kg @ $3.12/kg 3.90';
+ const restored=parseReceipt(first+'\n'+rest);
+ assert.equal(restored.length,3);
+ const item=restored[1];assert.equal(item.amount,'6.24');assert.equal(item.qty,2);
+ assert.equal(item.unitPrice,'3.12');assert.ok(item.warning);
+ assert.match(item.raw,/6.24\n2.000 kg @ \$3.17/);
+ for(const text of [first+'\n'+rest.replace('3.90','3.94'),first+'\n'+rest.replace('1.250 kg','1.250 lb'),first+'\nDISCOUNT -0.10\n'+rest]){
+  assert.ok(!parseReceipt(text).some(r=>r.rateCorrection?.reconciled==='3.12'));
+ }
+});

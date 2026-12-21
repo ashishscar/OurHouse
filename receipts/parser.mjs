@@ -145,6 +145,26 @@ function repairFrenchSeparatedAmounts(lines,rawEvidence){
   }else lines[i]=heading+' '+candidate.toFixed(2)+' € '+match[4];
  }
 }
+// Three consecutive weighed purchases can share a label. Accept a detached
+// amount only when the priced lines on both sides establish the same rate.
+function detachedWeighedRate(lines,index,printedAmount){
+ const previous=splitPrice(lines[index-1]||''),next=splitPrice(lines[index+2]);
+ const rate=lines[index+1].match(ratePattern);
+ if(!previous||!next||!rate?.[2]||!/^(kg|g|lbs?|oz)$/i.test(rate[2]))return null;
+ const before=previous.body.match(ratePattern),after=next.body.match(ratePattern);
+ const unit=rate[2].toLowerCase();
+ if(before?.[2]?.toLowerCase()!==unit||after?.[2]?.toLowerCase()!==unit)return null;
+ const unitCents=Math.round(num(before[3])*100);
+ if(unitCents<=0||unitCents!==Math.round(num(after[3])*100))return null;
+ const agrees=(weight,total)=>Math.round(num(weight)*unitCents)===Math.round(Number(total)*100);
+ if(!agrees(before[1],previous.amount)||!agrees(after[1],next.amount)||!agrees(rate[1],printedAmount))return null;
+ if(Math.round(num(rate[3])*100)===unitCents)return {rate};
+ const corrected=reconciledWeighedRate(rate[3],num(rate[1]),printedAmount);
+ if(!corrected||Math.round(Number(corrected)*100)!==unitCents)return null;
+ const correction={read:rate[3],reconciled:corrected};
+ rate[3]=corrected;
+ return {rate,correction};
+}
 function repairInterleavedWeighedRows(lines,rawEvidence){
  // A narrow receipt can put a completed count/rate beside the next product
  // label. Split it only when the preceding amount proves that count/rate and
@@ -364,8 +384,8 @@ export function parseReceipt(text){
  // can turn that sign into (, c, t, 4, or 6. Repair only decimal-adjacent
  // glyphs on a receipt with independent French/euro footer evidence.
  const frenchEuro=/(?:Article\(s\)|TOTAL\s*\[\d{1,4}\]\s*Articles?\b|TOTAL\s+[AÀ]\s+PAYER|REDUCTIONS INMEDIATES|RESTE A PAYER|SOUS-TOTAL)/i.test(source)&&source.includes('€');
- const lines=source.split(/\r?\n/).map(x=>{
-  const trimmed=x.replace(/\u00a0/g,' ').trim();
+ const rawEvidence=source.split(/\r?\n/).map(x=>x.replace(/\u00a0/g,' ').trim()).filter(Boolean);
+ const lines=rawEvidence.map(trimmed=>{
   let repaired=frenchEuro?trimmed.replace(/(\d+[.,]\d{2})\s*[ct(46](?=\s+(?:\d+[.,]\d{2}|1[13]\b))/gi,'$1 €').replace(/(\d+[.,]\d{2})\s*\($/,'$1 €'):trimmed;
   if(italianTaxColumn)repaired=repaired.replace(/\s+(?:C|4|10|22|行3)\s+(?=\d+[.,]\d{2}\s*$)/iu,' ');
   // A third OCR glyph after a two-decimal unit price can be a damaged euro
@@ -375,8 +395,7 @@ export function parseReceipt(text){
   if(rateGlyph&&Math.round(Number(rateGlyph[1])*num(rateGlyph[3])*100)===Math.round(num(rateGlyph[5])*100))repaired=`${rateGlyph[1]} ${rateGlyph[2]} ${rateGlyph[3]}€ ${rateGlyph[5]}${rateGlyph[6]||''}`;
   if(frenchEuro&&/^\d{1,3}\s*[x×]\s*\d+[.,]\d{2}\s*[ct(46]$/i.test(repaired))repaired=repaired.replace(/[ct(46]$/i,'€');
   return repairReconciledRateGlyph(repaired);
- }).filter(Boolean),rows=[];
- const rawEvidence=lines.slice();
+ }),rows=[];
  repairPriceFirstTableRows(lines,rawEvidence);
  if(frenchEuro)repairFrenchSeparatedAmounts(lines,rawEvidence);
  repairInterleavedWeighedRows(lines,rawEvidence);
@@ -554,14 +573,14 @@ export function parseReceipt(text){
   // A damaged digit in a printed unit price can be recovered only when the
   // adjacent count and separate line total prove the exact cents. Keep the
   // original read and flag the item for review.
-  const obscuredRate=priced&&pending&&body.match(/^(\d{1,3})\s*[@x×]\s*(\d+[.,][\d$€?]{2})$/i);
+  const obscuredRate=priced&&pending&&body.match(/^(\d{1,3})\s*[@x×]\s*\$?([\dtIo?]{1,5}[.,][\d$€?tIo]{2})$/i);
   if(obscuredRate){
    const count=Number(obscuredRate[1]),cents=Math.round(Number(priced.amount)*100),
     implied=count>1&&cents%count===0?(cents/count/100).toFixed(2):null,
     observed=obscuredRate[2].replace(',','.');
    if(implied&&observed.length===implied.length&&[...observed].filter((c,i)=>c!==implied[i]).length===1&&
-      [...observed].every((c,i)=>c===implied[i]||/[$€?]/.test(c))){
-    const row={...(pendingDraft||quantity(pending)),amount:priced.amount,raw:pending+'\n'+line};
+      [...observed].every((c,i)=>c===implied[i]||/[$€?tIo]/i.test(c))){
+    const row={...(pendingDraft||quantity(pending)),amount:priced.amount,raw:pending+'\n'+originalLine};
     if(validName(row.name)){applyRate(row,[null,String(count),undefined,implied]);row.warning='The OCR unit price has an unreadable digit; the printed count and line total were used to reconcile it. Check the photo before selecting this product.';add(row);last=row;pending=null;pendingDraft=null;beforeDiscount=null;continue;}
    }
   }
@@ -586,6 +605,16 @@ export function parseReceipt(text){
   // its label. Bind it forward only when the following count × unit price
   // reconciles exactly; otherwise keep the OCR text for review.
   if(priced&&!body&&!pending&&lineIndex+2<lines.length){
+   const sequence=last?.unitPrice&&detachedWeighedRate(lines,lineIndex,priced.amount);
+   if(sequence){
+    const row={...quantity(last.name),itemNumber:last.itemNumber,amount:priced.amount,raw:last.name+'\n'+originalLine+'\n'+rawEvidence[lineIndex+1]};
+    applyRate(row,sequence.rate);
+    if(sequence.correction){
+     row.rateCorrection=sequence.correction;
+     row.warning='The printed weight and amount support a corrected unit price. Check the photo before selecting this product.';
+    }
+    add(row);last=row;consumed.add(lineIndex+1);continue;
+   }
    const label=lines[lineIndex+1],nextRate=lines[lineIndex+2]?.match(ratePattern),draft=quantity(label);
    if(nextRate&&!splitPrice(label)&&validName(draft.name)&&Math.abs(num(nextRate[1])*num(nextRate[3])-Number(priced.amount))<.005){
     const row={...draft,amount:priced.amount,raw:line+'\n'+label+'\n'+lines[lineIndex+2]};applyRate(row,nextRate);add(row);last=row;consumed.add(lineIndex+1);consumed.add(lineIndex+2);continue;

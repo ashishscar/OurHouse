@@ -2,6 +2,24 @@ import {pantryReceipt,auditReceipt} from './parser.mjs';
 import {receiptLines,mergeTranscriptions} from './layout.mjs';
 import {identifyReceiptItems} from './identity.mjs';
 export function documentFrom(pages,source,{ai=false,elapsedMs=0}={}){
+ if(pages.some(page=>page.unread)){
+  const missingSections=[],groups=[];let current=[];
+  for(const [index,page] of pages.entries()){
+   if(page.unread){missingSections.push(index+1);current=[];continue;}
+   if(!current.length)groups.push(current);
+   current.push(page);
+  }
+  if(!groups.length)throw Error('No receipt section could be read. Try another photo.');
+  // A missing strip breaks label/price continuity. Parse either side separately.
+  const documents=groups.map(group=>documentFrom(group,source,{ai,elapsedMs}));
+  const lines=documents.flatMap(doc=>doc.ocr.lines),text=lines.map(line=>line.text).join('\n');
+  const items=documents.flatMap(doc=>doc.items).slice(0,500),audit=auditReceipt(text,items);
+  const sections=pages.map(page=>({section:page.section,lines:page.lines||[],labels:page.labels||[],...(page.unread?{unread:true}:{})}));
+  const engines=new Set(documents.map(doc=>doc.engine));
+  const warning='Could not read '+(missingSections.length===1?'section ':'sections ')+missingSections.join(', ')+' of '+pages.length+'. Compare the photo and add any missing purchases before importing.';
+  const warnings=[...new Set([warning,...audit.warnings,...documents.flatMap(doc=>doc.warnings)])];
+  return {...documents[0],engine:engines.size===1?documents[0].engine:'mixed-receipt-readers',sections:pages.length,missingSections,ocr:{text,lines,sections},items,audit,warnings};
+ }
  const merged=ai?mergeTranscriptions(pages):null,lines=ai?merged.lines.map(text=>({text,confidence:null,bbox:null})):receiptLines(pages),text=lines.map(line=>line.text).join('\n');
  const annotations=ai?pages.flatMap(page=>(page.labels||[]).map(label=>({...label,source:page.lines?.[label.line]})).filter(label=>typeof label.source==='string')):[];
  const items=identifyReceiptItems(pantryReceipt(text),annotations,text),audit=auditReceipt(text,items);

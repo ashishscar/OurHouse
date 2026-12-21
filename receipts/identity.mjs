@@ -74,7 +74,7 @@ const germanMeat=/\b(?:hackfleisch|rindfleisch|schweinefleisch|gefl[uü]gel|wurs
 // https://www.haribo.com/de-de/produkte/maoam/kracher
 const verifiedGelatinProduct=/\b(?:haribo\s+)?maoam\s+kracher\b/i;
 const italianFood=/\b(?:uova|pane|panettone|peperoni|broccoli|tortelli|zucca|polenta|clementine|kiwi|datteri|avena|patatine|pancake|nocciole|marroni|asparagi|olive|yog\w*|succo|infus[oi]|sesamo|arachidi|cacahuetes|frut[ti]a|porcino|bauletto|cereali|piselli|carotine)\b/i;
-const groundedFoodTypes=/\b(?:artichokes?|blueberr(?:y|ies)|kombucha|hibiscus)\b/i;
+const groundedFoodTypes=/\b(?:artichokes?|blueberr(?:y|ies)|kombucha|hibiscus|watermelons?|wmelon|mini cuc|sipw stwbrry|phila soft plain)\b/i;
 const dutchFood=/\b(?:trostomaten|bleekselderij|winterpeen|mandarijnen|bananen|sinaasappel\s*sap|bieslook|tomatenblokjes|kruidnoten|linzen|kwark|slagroom|(?:quiche|taart|croissant)deeg|tante\s+fanny\s+deeg)\b/i;
 // The retailer catalog establishes the product type, not a pack size.
 // https://www.hoogvliet.com/product/stoney-creek-doos-shiraz
@@ -202,6 +202,29 @@ function merchantProduct(receiptName,colesLogo,merchant){
 // review; unfamiliar tokens are never completed from a product guess.
 const displayTokens={wtr:'Water',tiss:'Tissue',jmbo:'Jumbo',mnstr:'Monster',lys0l:'Lysol',prsvd:'Preserved','0nions':'Onions','0range':'Orange'};
 const brandTrimWords=new Set([...protectedWords,...'wasabi in tube family size light prsvd preserved mustard stem truffle instant noodle sweetened soya drink'.split(' ')]);
+// The product must be identifiable independently of the prefix. Keep the
+// entire descriptive phrase, including variety, preparation and fat content.
+const productFamilies=[
+ [/^naya\s+/i,/\bwaters?\b/i],
+ [/^(?:lactantia|verka|savera)\s+/i,/\b(?:milk|ghee|butter|paneer|cream|dahi|yogurt)\b/i],
+ [/^cedar\s+/i,/\b(?:condensed|evaporated)\s+milk\b/i],
+ [/^wagh\s+bak(?:a)?ri\s+/i,/\btea\b/i],
+ [/^(?:angur|laxmi)\s+/i,/\b(?:dal|flour|rice|chill?i)\b/i],
+ [/^(?:mdh|mtr)\s+/i,/\b(?:masala|chutney|idli|spice)\b/i],
+ [/^(?:raju|balaji|shalini)\s+/i,/\b(?:gathiya|sev|chevdo|khakhra)\b/i]
+];
+function printedProduct(label){
+ if(/^(?:craft|kraft)\s+(?:\d+(?:[.,]\d+)?\s*L\s+)?kcp$/i.test(label))return 'Ketchup';
+ if(/^(?:fm\s+)?mini cuc$/i.test(label))return 'Mini cucumbers';
+ if(/^wmelon red sdls$/i.test(label))return 'Red seedless watermelon';
+ for(const [brand,type] of productFamilies){
+  if(!brand.test(label))continue;
+  const product=label.replace(brand,'').trim();
+  if(!type.test(product)||receiptSection(product)!=='kitchen'||!supportedName(product,label))return '';
+  return product.toLowerCase().replace(/\p{L}/u,c=>c.toUpperCase());
+ }
+ return '';
+}
 function normalizedReceiptName(receiptName,italianColumns=false){
  if(!receiptSection(receiptName))return receiptName;
  if(/^TOM\s+(?:DICED|CRUSHED|WHOLE)$/i.test(receiptName))return receiptName.replace(/^TOM\s+(DICED|CRUSHED|WHOLE)$/i,(_,form)=>`${form[0]}${form.slice(1).toLowerCase()} tomatoes`);
@@ -317,7 +340,8 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   // The exception must not extend to unverified meat-flavoured products.
   const plantBasedSeasoning=/^TOMAX STEAM MEAT 5 SPICES PDR$/i.test(receiptName)?{name:'Five-spice powder',section:'kitchen',source:'https://www.tomax.com.tw/product/ins.php?index_id=134'}:null;
   const verified=catalog&&(!clear||clear===catalog.section)?catalog:plantBasedSeasoning,merchantName=merchantProduct(receiptName,colesLogo,merchant);
-  const name=/^SURATI\s+BHINDI$/i.test(receiptName)?'Bhindi':verified?verified.name:merchantName||(suggestions.length===1?suggestions[0].trim():row.repeatedName||normalizedReceiptName(receiptName,italianColumns));
+  const product=printedProduct(receiptName);
+  const name=/^SURATI\s+BHINDI$/i.test(receiptName)?'Bhindi':verified?verified.name:merchantName||product||(suggestions.length===1?suggestions[0].trim():row.repeatedName||normalizedReceiptName(receiptName,italianColumns));
   const sections=[...new Set(matches.map(a=>a.section==='pantry'?'kitchen':a.section==='household'?'household':'').filter(Boolean))];
   // A clear printed product type wins over a contradictory model category.
   // A printed department resolves otherwise opaque till labels. A specific
@@ -331,6 +355,6 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   const dessertReview=/\bmousse\b/i.test(receiptName)&&!/\b(?:vegan|plant.based|vegetarian)\b/i.test(receiptName);
   const section=excluded||rennetReview||dessertReview?'':clear||verified?.section||(vegetarianPasta?'kitchen':'')||(['kitchen','household'].includes(row.department)?row.department:'')||(sections.length===1?sections[0]:'');
   const ingredientWarning=rennetReview?'Check whether this cheese contains animal rennet before adding it to a vegetarian pantry.':dessertReview?'Check the ingredients of this mousse before adding it to a vegetarian pantry.':'';
-  return {...row,name,receiptName,section,...(excluded?{excludedFromPantry:true,exclusionReason:nonStock.test(receiptName)?'non-stock':'vegetarian'}:{}),...(ingredientWarning?{warning:[row.warning,ingredientWarning].filter(Boolean).join(' ')}:{}),nameSource:verified?'verified-catalog':merchantName&&name===merchantName?'merchant-prefix':row.repeatedName&&name===row.repeatedName?'repeated-label':name===receiptName?(row.ocrName?'repeated-label':'receipt'):name===normalizedReceiptName(receiptName,italianColumns)?'normalized-receipt':'suggestion',...(verified?{catalogSource:verified.source}:{})};
+  return {...row,name,receiptName,section,...(excluded?{excludedFromPantry:true,exclusionReason:nonStock.test(receiptName)?'non-stock':'vegetarian'}:{}),...(ingredientWarning?{warning:[row.warning,ingredientWarning].filter(Boolean).join(' ')}:{}),nameSource:verified?'verified-catalog':merchantName&&name===merchantName?'merchant-prefix':row.repeatedName&&name===row.repeatedName?'repeated-label':name===receiptName?(row.ocrName?'repeated-label':'receipt'):product||name===normalizedReceiptName(receiptName,italianColumns)?'normalized-receipt':'suggestion',...(verified?{catalogSource:verified.source}:{})};
  }));
 }
