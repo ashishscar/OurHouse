@@ -475,3 +475,21 @@ test('a verified Coles header shortens names and keeps nonvegetarian soup out of
  const unverified=text.replace('\nColes\n','\nOther store\n');
  assert.equal(identifyReceiptItems(parseReceipt(unverified),[],unverified)[0].name,'COLES SIMPLY LENTILS');
 });
+
+test('a recognizable product survives a missing or incomplete AI label with its variety intact',()=>{
+ const lines=['LACTANTIA ORGANIC WHIPPING CREAM 35% 1L $4.95','NAYA WATERS $2.00','KRAFT 2L KCP $6.15','SAVERA PANEER 500G $3.99'];
+ const {items}=documentFrom([{lines,labels:[{line:0,name:'Cream',section:'household'}]}],{},{ai:true});
+ assert.deepEqual(items.map(x=>x.name),['Organic whipping cream 35%','Waters','Ketchup','Paneer']);
+ assert.ok(items.every(x=>x.section==='kitchen'));
+ assert.deepEqual(items.map(x=>x.raw),lines);
+ assert.deepEqual(items.map(x=>x.amount),['4.95','2.00','6.15','3.99']);
+ assert.deepEqual([items[2].qty,items[2].unit],[2,'L']);
+ for(const name of ['CEDAR SOAP','NAYA BLUE','KRAFT KCP REFILL KIT','CEDAR WOOD','MTR BOX']){
+  assert.equal(identifyReceiptItems([{name}])[0].name,name);
+ }
+});
+test('abbreviated produce stays separate from cleaning products and from opaque labels',()=>{
+ const rows=identifyReceiptItems(['FM MINI CUC','WMELON RED SDLS','SIPW STWBRRY','PHILA SOFT PLAIN','WMELON HAND SOAP','MINI BOX'].map(name=>({name})));
+ assert.deepEqual(rows.map(row=>row.section),['kitchen','kitchen','kitchen','kitchen','household','']);
+ assert.deepEqual(rows.map(row=>row.name),['Mini cucumbers','Red seedless watermelon','SIPW STWBRRY','PHILA SOFT PLAIN','WMELON HAND SOAP','MINI BOX']);
+});

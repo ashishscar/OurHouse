@@ -108,3 +108,17 @@ test('boundary anchors keep a read product once when a neighbouring amount disag
  const merged=mergeTranscriptions(pages),rows=parseReceipt(merged.lines.join('\n'));assert.equal(rows.length,7);assert.equal(rows.filter(r=>r.name==='CHILLI').length,1);assert.equal(rows.find(r=>r.name==='GINGER').amount,'3.00');assert.equal(merged.conflicts,true);assert.equal(merged.uncertain,true);
  const repeated=mergeTranscriptions([{section:{top:0,height:1000},lines:['MILK $2.00','MILK $2.00','MILK $2.00']},{section:{top:800,height:1000},lines:['MILK $2.00','MILK $2.00','TOTAL $10.00']}]);assert.equal(repeated.uncertain,true);
 });
+
+test('an unread receipt section keeps completed products and breaks price continuity',async()=>{
+ const {documentFrom}=await import('../receipts/document.mjs');
+ const pages=[
+  {section:{top:0,height:300},lines:['OAT FLOUR 2.49','UNFINISHED PRODUCT']},
+  {section:{top:250,height:300},unread:true,lines:[]},
+  {section:{top:500,height:300},lines:['12.30','DISH SOAP 1.99']}
+ ];
+ const draft=documentFrom(pages,{},{ai:true});
+ assert.deepEqual(draft.items.map(x=>x.amount),['2.49','1.99']);
+ assert.deepEqual(draft.missingSections,[2]);assert.equal(draft.ocr.sections[1].unread,true);
+ assert.match(draft.warnings[0],/section 2 of 3/);
+ assert.throws(()=>documentFrom([pages[1]],{},{ai:true}),/No receipt section/);
+});

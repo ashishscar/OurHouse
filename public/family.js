@@ -206,7 +206,7 @@ openReceiptScan=async event=>{
   else {
    prepared=await OurHouseReceipts.prepare(file,job.controller.signal,{ai:job.ai});if(!current())return;
    let pages=[],fallbackWarning='';
-   const readLocally=async indices=>{
+   const readLocally=async (indices,onRead)=>{
     let libraryReady;
     const cores=navigator.hardwareConcurrency||2,memory=navigator.deviceMemory;
     const concurrency=indices.length>=4&&cores>=4&&(memory===undefined||memory>=4)?2:1;
@@ -229,10 +229,11 @@ openReceiptScan=async event=>{
       if(!current())throw Error('Scan cancelled.');
       return prepared.page(index);
      },
-     readPage:async(worker,_index,photo)=>{
+     readPage:async(worker,index,photo)=>{
       if(!current())throw Error('Scan cancelled.');
       const result=await ReceiptScanner.deadline(worker.recognize(photo,{}, {text:true,blocks:true}),45000,job.controller.signal,()=>void worker.terminate());
       if(!current())throw Error('Scan cancelled.');
+      onRead?.(index,result.data);
       return result.data;
      },
      onProgress:(index,completed,total)=>{if(current())$('receiptReadProgress').textContent='Reading section '+(index+1)+' of '+prepared.plan.sections.length+' on this device… '+completed+' of '+total+' complete';}
@@ -264,8 +265,16 @@ openReceiptScan=async event=>{
     const missing=pages.map((page,i)=>page?null:i).filter(i=>i!==null);
     if(missing.length){
      fallbackWarning=missing.length+' of '+pages.length+' receipt sections needed on-device reading. Completed AI sections were kept. Compare the whole receipt before adding products.';
-     const read=await readLocally(missing);if(!current())return;
-     for(let n=0;n<missing.length;n++){const i=missing[n],section=prepared.plan.sections[i];pages[i]={lines:OurHouseReceipts.receiptLines([{data:read[n],section}]).map(line=>line.text),section,native:true};}
+     const keep=(i,data)=>{
+      const section=prepared.plan.sections[i],lines=OurHouseReceipts.receiptLines([{data,section}]).map(line=>line.text);
+      if(lines.length)pages[i]={lines,section,native:true};
+     };
+     try{
+      const read=await readLocally(missing,keep);if(!current())return;
+      missing.forEach((i,n)=>{if(!pages[i])keep(i,read[n]);});
+     }catch(error){if(!current())return;if(!pages.some(Boolean))throw error;}
+     for(const i of missing)if(!pages[i])pages[i]={unread:true,section:prepared.plan.sections[i],lines:[]};
+     if(pages.some(page=>page.unread))fallbackWarning='';
     }
    }
    if(!job.ai){
@@ -273,7 +282,9 @@ openReceiptScan=async event=>{
     pages=indices.map((i,n)=>({data:read[n],section:prepared.plan.sections[i]}));
    }
    if(!current())return;document=OurHouseReceipts.documentFrom(pages,{name:file.name||'receipt',mime:file.type||'image/jpeg',fingerprint:importId,...prepared.source},{ai:job.ai,elapsedMs:Math.round(performance.now()-metricStart)});if(fallbackWarning)document.warnings.unshift(fallbackWarning);
-   familyReceiptCache.set(cacheKey,document);while(familyReceiptCache.size>3)familyReceiptCache.delete(familyReceiptCache.keys().next().value);
+   if(!document.missingSections?.length){
+    familyReceiptCache.set(cacheKey,document);while(familyReceiptCache.size>3)familyReceiptCache.delete(familyReceiptCache.keys().next().value);
+   }
   }
   if(!current())return;const occurrences=new Map();scanReview=await Promise.all(document.items.map(async item=>{const source=JSON.stringify([normName(item.ocrName||item.receiptName||item.name),item.qty,item.unit,item.amount||'',item.itemNumber||'']),occurrence=(occurrences.get(source)||0)+1;occurrences.set(source,occurrence);const bytes=await crypto.subtle.digest('SHA-256',new TextEncoder().encode(importId+':'+source+':'+occurrence));return {...item,receiptLineId:Array.from(new Uint8Array(bytes),b=>b.toString(16).padStart(2,'0')).join('')};}));if(!current())return;familyReceiptContext={actor:job.actor,house:job.house,importId,file,document,photoUrl:URL.createObjectURL(file)};closeAllSheets();openScanReviewSheet();
  }catch(e){if(current()){metricFailed=true;closeAllSheets();void window.OurHouseMaintenance?.report('RECEIPT_SCAN');showToast(e.message||'Receipt could not be read. No stock changed.',true);}}
