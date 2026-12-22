@@ -292,6 +292,13 @@ function dutchDisplay(label){
  return [...parts.map(p=>modifiers.get(p)),noun].join(' ').replace(/^\p{L}/u,c=>c.toUpperCase());
 }
 function printedProduct(label){
+ // A tilted label can split a possessive or turn narrow strokes into other
+ // letters. Limit repairs to a complete product phrase in the expected
+ // context. Never rewrite the source, product number, size or price.
+ label=label.replace(/(\p{L})\s*['’]\s*s\b/giu,"$1's")
+  .replace(/^(angur|laxmi)\s+t(?:0o|o0)r(?=\s+dal$)/i,'$1 toor')
+  .replace(/^(\d{1,2}(?:[.,]\d{1,2})?%\s+)lactant[ltf]a(?=\s+(?:heavy\s+|whipping\s+|light\s+)?cream$)/i,'$1lactantia')
+  .replace(/\bbalaj[t1](?=\s+(?:farali\s+)?chevdo$)/i,'balaji');
  if(/^hle\s+oliv\w*\s+b\s*[io0]?\s*o$/i.test(label))return 'Olive oil';
  if(/^b[o0]sto\s+medit\w+$/i.test(label))return 'Rice';
  if(/^nestle['’ ]*fitness\s+classic\w*(?:\s+gr)?$/i.test(label))return 'Cereal';
@@ -448,22 +455,36 @@ function repeatedNames(items){
 // barcodes, consistent spelling and an identifiable fruit on every row.
 // No price, external search or earlier household scan participates.
 function variantNames(rows){
- const groups=new Map(),result=new Map();
+ const groups=new Map(),families=new Map(),result=new Map();
  for(const row of rows){
-  const code=String(row.itemNumber||'');
+  const code=String(row.itemNumber||'').replace(/^(\d{8})\/(\d{3,5})$/,'$1$2');
   if(!/^\d{11,13}$/.test(code)||row.department==='household'||row.department==='exclude')continue;
   const print=row.receiptName||row.name||'';
   const match=print.match(/^([A-Z][A-Z01]{2,4})\s+(mango|lychee|lemon|orange|apple|lime|peach|grape|guava|pineapple|blueberry|strawberry|str?wbr+ry)$/i);
   if(!match||receiptSection(match[1])||protectedWords.has(match[1].toLowerCase())||
      (match[1].match(/[AEIOU]/gi)||[]).length>1||
      /^(?:diet|fresh|light|free|dried|sweet|pure|mini|wild|juice|iced|baby|sour|ripe|pink|red|pkd|local|wht|green|black|gold|whole|extra|large|small|zero)$/i.test(match[1]))continue;
-  const key=code.slice(0,8)+'-'+match[1].toUpperCase().replace(/[1J]/g,'I').replace(/0/g,'O');
-  if(!groups.has(key))groups.set(key,[]);
-  groups.get(key).push({row,code,flavour:match[2].toLowerCase().replace(/^str?wbr+ry$/,'strawberry')});
+  const prefix=match[1].toUpperCase().replace(/[1J]/g,'I').replace(/0/g,'O');
+  const item={row,code,flavour:match[2].toLowerCase().replace(/^str?wbr+ry$/,'strawberry')};
+  for(const [map,key] of [[groups,code.slice(0,8)+'-'+prefix],[families,code.length+'-'+prefix]]){
+   if(!map.has(key))map.set(key,[]);
+   map.get(key).push(item);
+  }
  }
  for(const group of groups.values()){
   if(new Set(group.map(item=>item.code)).size<2||new Set(group.map(item=>item.flavour)).size<2)continue;
   for(const item of group)result.set(item.row,displayOrder(item.flavour));
+ }
+ // A damaged barcode prefix can still support a set of flavours when just
+ // one column differs. Require at least three distinct products with
+ // consecutive suffixes. This only changes display labels on this receipt.
+ for(const family of families.values()){
+  if(family.length<3||new Set(family.map(v=>v.flavour)).size!==family.length)continue;
+  const tail=family.map(v=>Number(v.code.slice(8))).sort((a,b)=>a-b);
+  if(tail.some((n,i)=>n!==tail[0]+i))continue;
+  const columns=Array.from({length:8},(_,i)=>new Set(family.map(v=>v.code[i])));
+  if(columns.filter(c=>c.size>1).length!==1)continue;
+  for(const item of family)result.set(item.row,displayOrder(item.flavour));
  }
  return result;
 }

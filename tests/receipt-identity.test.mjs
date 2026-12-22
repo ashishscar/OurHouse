@@ -3,6 +3,26 @@ import assert from 'node:assert/strict';
 import {identifyReceiptItems,receiptSection,supportedName,qualifiedReceiptName} from '../receipts/identity.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 import {parseReceipt,auditReceipt} from '../receipts/parser.mjs';
+test('tilt corrections require product context and leave the original text available',()=>{
+ const labels=['LAXMI T0OR DAL','18% LACTANTLA LIGHT CREAM',"BRAR ’ S MALAI PANEER",'SWEET MIXTURE CORN BALAJT CHEVDO'];
+ const items=identifyReceiptItems(labels.map(name=>({name,raw:name})));
+ assert.deepEqual(items.map(i=>i.name),['Toor dal','18% Light cream','Malai paneer','Sweet corn chevdo']);
+ assert.deepEqual(items.map(i=>i.receiptName),labels);
+ assert.deepEqual(items.map(i=>i.raw),labels);
+ for(const name of ['T0OR','LAXMI TO0R POWDER','LACTANTTA','BALAJT','BRAR MALAI']){
+  const [item]=identifyReceiptItems([{name}]);
+  assert.equal(item.name,name);
+ }
+});
+test('a single noisy barcode column needs a consecutive series of three flavours',()=>{
+ const samples=['ZXQ APPLE','ZXQ PEACH','ZXQ GUAVA'].map((name,i)=>({name,itemNumber:['90177777041','90877777042','90377777/043'][i]}));
+ const names=rows=>identifyReceiptItems(rows).map(r=>r.name);
+ assert.deepEqual(names(samples),['Apple','Peach','Guava']);
+ assert.deepEqual(names(samples.slice(0,2)),['ZXQ APPLE','ZXQ PEACH']);
+ for(const change of [{itemNumber:'90377777047'},{itemNumber:'91377777043'},{department:'household'},{name:'ZXQ APPLE'}]){
+  assert.equal(names([samples[0],samples[1],{...samples[2],...change}])[0],samples[0].name);
+ }
+});
 test('front-of-label sizes remain visible in review without changing the import identity',()=>{
  const [r]=identifyReceiptItems(parseReceipt('650ML TEST JUICE 3.05'));
  assert.equal(r.receiptName,'650ML TEST JUICE');assert.equal(r.ocrName,'TEST JUICE');
