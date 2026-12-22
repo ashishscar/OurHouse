@@ -122,3 +122,150 @@ test('an unread receipt section keeps completed products and breaks price contin
  assert.match(draft.warnings[0],/section 2 of 3/);
  assert.throws(()=>documentFrom([pages[1]],{},{ai:true}),/No receipt section/);
 });
+test('private OCR receives only JPEG bytes after consent and returns validated draft rows',async()=>{
+ const {state,store,env}=setup();
+ let sends=0;
+ env.RECEIPT_OCR={async fetch(url,init){
+  sends++;
+  assert.equal(url,'https://receipt-ocr.internal/transcribe');
+  assert.deepEqual(init.headers,{'content-type':'image/jpeg'});
+  assert.deepEqual(init.body,Buffer.from(image,'base64'));
+  return Response.json({lines:['Oats 2.49'],labels:[{line:0,shortName:'Oats',section:'pantry'}],boxes:['internal']});
+ }};
+ await assert.rejects(readReceiptSection(store,'editor',env,{...body,consent:''}),{code:'AI_CONSENT'});
+ assert.equal(sends,0);
+ const response=await readReceiptSection(store,'editor',env,{...body,productLabels:true,stream:true});
+ const events=(await response.text()).trim().split('\n').map(JSON.parse);
+ assert.deepEqual(events.at(-1),{type:'result',lines:['Oats 2.49'],labels:[{line:0,name:'Oats',section:'pantry'}],engine:'cloudflare-receipt-ai',model:'ourhouse-receipt-ocr'});
+ assert.equal(sends,1);
+ assert.equal(state.ai,0);
+});
+
+test('private OCR errors and role changes withhold the transcript',async()=>{
+ for(const scenario of ['role','invalid','unavailable']){
+  const {state,store,env}=setup();
+  env.RECEIPT_OCR={async fetch(){
+   if(scenario==='role')state.role='viewer';
+   if(scenario==='unavailable')return new Response(null,{status:429});
+   return Response.json({lines:scenario==='invalid'?[]:['Oats 2.49']});
+  }};
+  const result=await readReceiptSection(store,'editor',env,{...body,stream:true});
+  const events=(await result.text()).trim().split('\n').map(JSON.parse);
+  assert.equal(events.at(-1).type,'error');
+  assert.equal(events.at(-1).code,scenario==='role'?'STALE_CONTEXT':'AI_UNAVAILABLE');
+  assert.ok(events.every(e=>!Array.isArray(e.lines)));
+  assert.equal(state.ai,0);
+ }
+});
+
+test('private reader validates section boundaries, regions and a second access check',async()=>{
+ const region=['OATS',.97,[[0,3],[9,3],[9,7],[0,7]]];
+ const {state,store,env}=setup();
+ let calls=0,regions=[region];
+ env.RECEIPT_OCR={async fetch(url,{headers,redirect}){
+  calls++;assert.equal(redirect,'manual');
+  assert.equal(headers['x-section-first'],'5');
+  assert.equal(headers['x-section-last'],'10');
+  return Response.json({lines:['OATS'],regions,extra:'discard me'});
+ }};
+ for(const band of [[5,5],[3,2],[-1,4],[0,1300],[1.4,9],['5',10],[0,10,30]]){
+  await assert.rejects(readReceiptSection(store,'editor',env,{...body,band}),{code:'AI_IMAGE'});
+ }
+ assert.equal(calls,0);
+ const scan=()=>readReceiptSection(store,'editor',env,{...body,band:[5,10]});
+ const result=await scan();assert.deepEqual(result.regions,regions);assert.equal(result.extra,undefined);
+ const price=['3.50',.95,region[2]];
+ regions=[[...price,[2,.1]]];
+ assert.deepEqual((await scan()).regions,regions);
+ for(const invalid of [[...region,[2,.2]],[...price,[0,.2]],[...price,[10,.1]],[...price,[2,.001]],[...price,[2,.2,'extra']]]){
+  regions=[invalid];await assert.rejects(scan(),{code:'AI_UNAVAILABLE'});
+ }
+ for(const invalid of [['<tag>',...region.slice(1)],['SOAP',2,region[2]],['OATS',.4,[[0,0],[9,0],[9,3],[0,3]]],['x',1,[[0,0]]]]){
+  regions=[invalid];await assert.rejects(scan(),{code:'AI_UNAVAILABLE'});
+ }
+ regions=[region];
+ env.RECEIPT_OCR={async fetch(){state.role='viewer';return Response.json({lines:['OATS'],regions});}};
+ await assert.rejects(scan(),{code:'STALE_CONTEXT'});
+});
+
+test('an OCR cent alternative needs an exact printed subtotal and a unique product',async()=>{
+ const {documentFrom}=await import('../receipts/document.mjs');
+ const scan=(rows,subtotal,withTotal=true)=>{
+  const lines=[...rows,['SUBTOTAL',subtotal],...(withTotal?[['TOTAL','9.20']]:[])];
+  const box=(t,x,w,y)=>[t,.96,[[x,y],[x+w,y],[x+w,y+10],[x,y+10]]];
+  const regions=lines.flatMap(([name,price,alternative],i)=>[box(name,10,90,20*i),[...box(price,190,35,20*i),...(alternative?[alternative]:[])]]);
+  return documentFrom([{section:{top:0},regions,lines:lines.map(([t,p])=>t+' '+p)}],{},{ai:true});
+ };
+ const rows=[['FLOUR','3.50',[2,.12]],['SUGAR','5.00']];
+ const doc=scan(rows,'8.52');
+ assert.equal(doc.items[0].amount,'3.52');
+ assert.deepEqual(doc.items[0].amountCorrection,{read:'3.50',reconciled:'3.52'});
+ assert.equal(doc.items[0].raw,'FLOUR 3.50');
+ assert.match(doc.items[0].warning,/cent digit/);
+ assert.equal(doc.items[0].pick,false);
+ assert.equal(scan(rows,'8.52',false).items[0].amount,'3.50');
+ assert.equal(scan(rows,'8.51').items[0].amount,'3.50');
+ assert.equal(scan(rows,'8.50').items[0].amount,'3.50');
+ assert.equal(scan([rows[0],['SUGAR','5.00',[2,.3]]],'8.52').items[0].amount,'3.50');
+ assert.equal(scan([rows[0],rows[0]],'7.02').items[0].amount,'3.50');
+});
+
+test('a physical boundary keeps separate purchases and joins label to rate across strips',async()=>{
+ const {sectionBand}=await import('../receipts/layout.mjs');
+ const {documentFrom}=await import('../receipts/document.mjs');
+ const sections=[{top:0,height:120},{top:80,height:120}];
+ assert.deepEqual(sectionBand(sections,0),[0,100]);
+ assert.deepEqual(sectionBand(sections,1),[20,120]);
+ const box=(text,x,y,width=70)=>[text,.99,[[x,y-4],[x+width,y-4],[x+width,y+4],[x,y+4]]];
+ const pages=[
+  {section:sections[0],lines:['OATS $2.50','OATS $2.50','RICE 1KG'],regions:[box('OATS',5,40),box('$2.50',140,40,30),box('OATS',5,60),box('$2.50',140,60,30),box('RICE 1KG',5,88)]},
+  {section:sections[1],lines:['2 @ $3.00 $6.00','OATS $2.50'],regions:[box('2 @ $3.00',5,28),box('$6.00',140,28,30),box('OATS',5,50),box('$2.50',140,50,30)]}
+ ];
+ const draft=documentFrom(pages,{},{ai:true});
+ assert.deepEqual(draft.items.map(x=>x.amount),['2.50','2.50','6.00','2.50']);
+ assert.equal(draft.items[2].qty,2);assert.equal(draft.items[2].unit,'kg');
+ assert.equal(draft.items.filter(row=>row.name==='OATS').length,3);
+});
+
+test('tilted receipt keeps the price on the same baseline as its product',async()=>{
+ const {positionRows}=await import('../receipts/position.mjs');
+ const record={texts:[],boxes:[],scores:[]};
+ for(let i=0;i<8;i++){
+  for(const [text,left,width] of [['PRODUCT '+String.fromCharCode(65+i),10,105],[(i+1)+'.00',210,30]]){
+   const y=20+i*18;
+   record.texts.push(text);record.scores.push(.99);
+   record.boxes.push([[left,y],[left+width,y],[left+width,y+10],[left,y+10]].map(([x,h])=>[x,h+x*.23]));
+  }
+ }
+ assert.deepEqual(positionRows(record).lines,Array.from({length:8},(_,i)=>'PRODUCT '+String.fromCharCode(65+i)+' '+(i+1)+'.00'));
+});
+
+test('concurrent private sections stay independent, release capacity on failure and never forward account data',async()=>{
+ const {store,state,env}=setup();
+ const started=Promise.withResolvers(),done=Promise.withResolvers();
+ let primary=0,secondary=0;
+ env.RECEIPT_OCR={async fetch(){
+  if(++primary===1){started.resolve();await done.promise;}
+  return Response.json({lines:['Brown rice 3.00']});
+ }};
+ env.RECEIPT_OCR_SECONDARY={async fetch(url,init){
+  assert.equal(url,'https://receipt-ocr.internal/transcribe');
+  assert.deepEqual(Object.keys(init.headers),['content-type']);
+  assert.equal(init.body.toString('base64'),image);
+  if(++secondary===1)throw Error('PRIVATE_TRAP');
+  return Response.json({lines:['Green tea 2.00']});
+ }};
+ const slow=readReceiptSection(store,'actor',env,body);
+ await started.promise;
+ try{
+  await assert.rejects(readReceiptSection(store,'actor',env,{...body,house:'other'}),{code:'STALE_CONTEXT'});
+  await assert.rejects(readReceiptSection(store,'actor',env,{...body,consent:''}),{code:'AI_CONSENT'});
+  assert.equal(secondary,0);
+  await assert.rejects(readReceiptSection(store,'actor',env,body),{code:'AI_UNAVAILABLE'});
+  const fast=await readReceiptSection(store,'actor',env,body);
+  assert.deepEqual(fast.lines,['Green tea 2.00']);
+ }finally{done.resolve();}
+ assert.deepEqual((await slow).lines,['Brown rice 3.00']);
+ assert.deepEqual((await readReceiptSection(store,'actor',env,body)).lines,['Brown rice 3.00']);
+ assert.deepEqual([primary,secondary,state.ai],[2,2,0]);
+});

@@ -74,27 +74,62 @@ const germanMeat=/\b(?:hackfleisch|rindfleisch|schweinefleisch|gefl[uü]gel|wurs
 // https://www.haribo.com/de-de/produkte/maoam/kracher
 const verifiedGelatinProduct=/\b(?:haribo\s+)?maoam\s+kracher\b/i;
 const italianFood=/\b(?:uova|pane|panettone|peperoni|broccoli|tortelli|zucca|polenta|clementine|kiwi|datteri|avena|patatine|pancake|nocciole|marroni|asparagi|olive|yog\w*|succo|infus[oi]|sesamo|arachidi|cacahuetes|frut[ti]a|porcino|bauletto|cereali|piselli|carotine)\b/i;
+// Keep local-language product words in the label. Avoid inferring food
+// from a retailer or the price when there is no readable product type.
+const pantryStaples=/\b(?:farines?|jabuk[ae]|krušk[ae]|grožđe|krumpir|rajčic[ae]|krastavac|salata|rukola|rikula|mrkva|grah|riža|papar|bademi?|napitak|sok|maslac|kruh|brašno|mlijeko|jogurt|[šs]e[ćc]er)\b/iu;
 const groundedFoodTypes=/\b(?:artichokes?|blueberr(?:y|ies)|kombucha|hibiscus|watermelons?|wmelon|mini cuc|sipw stwbrry|phila soft plain)\b/i;
 const dutchFood=/\b(?:trostomaten|bleekselderij|winterpeen|mandarijnen|bananen|sinaasappel\s*sap|bieslook|tomatenblokjes|kruidnoten|linzen|kwark|slagroom|(?:quiche|taart|croissant)deeg|tante\s+fanny\s+deeg)\b/i;
 // The retailer catalog establishes the product type, not a pack size.
 // https://www.hoogvliet.com/product/stoney-creek-doos-shiraz
 const dutchWine=/\b(?:stoney\s+creek\s+shiraz|rode\s+wijn|witte\s+wijn)\b/i;
-const dutchRennetReview=/\b(?:kaasbroodjes?|geitenkaas|parmigiano)\b/i;
+const dutchRennetReview=/\b(?:kaasbro[od]{2}j[e8]s?|geitenkaas|parmigiano)\b/i;
+const nonVegetarianTypes=/(?:^|\s)(?:šunka|[šs]unkom|salama|piletina|svinjetina|govedina|jaja|jaje)(?:\s|$)/iu;
 const excludedEggs=/\b(?:eggs?|eggnog|[o0]eufs?|eier)\b/i;
 export function receiptSection(label){
  // OCR can confuse O with zero inside a word. Use a classification-only copy;
  // the item's printed name, amount and quantity retain their source evidence.
  const literal=String(label||'');
+ // Prefer a specific cleaning or personal-care product over a broad food
+ // department. Do not use the size, aisle or price to infer its identity.
+ // https://www.e.leclerc/fp/batonnets-coton-recharge-x-160-inell-3564706588936
+ // https://www.auchan.fr/auchan-gomme-nettoyante-magique/pr-C1853134
+ const plain=literal.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim();
+ // Classify a broken product word only if a second word supports its type.
+ // Keep the printed fragment in review, including any uncertain letters.
+ if(!household.test(plain)&&/\b(?:botte aspe[rli]\w*|cho(?:co)? c[o0]{2}k\w*)\b/.test(plain))return 'kitchen';
+ if(/\b(?:gommes? nettoyantes?|batonnets? (?:coton )?recharg\w* inell|deo(?:dorant)? \w+ spray|sac kraft|dent caries)\b/.test(plain))return 'household';
+ // Require a distinctive product family or explicit food words.
+ // https://bosto.be/producten/mediterraneo-risotto-paella-rice/
+ // https://www.nestle-cereals.com/it/cereali/fitness/original
+ // https://www.pompadour.it/it/infusi-alla-frutta/cannella/pr-1380
+ if(!household.test(plain)&&/\b(?:b[o0]sto medit\w+|nestle\s*fitness classic\w*|pompad\w* inf\w* garofano\w*|hauser carre prot\w*|nocc\w* sgu\w* tost\w*|tro[t1i]{2}inette sans alc\w*)\b/.test(plain))return 'kitchen';
+ // https://www.e.leclerc/fp/dosettes-de-cafe-souples-corse-x-36-250-g-plantation-3564700702215
+ if(!household.test(plain)&&/\b(?:plantation doset\w* corse|fromages?|tomateallongee|spaghetti|rigatoni|coquillet\w* ble|panini|coulis de mangue|wraps? x\d+|harry s 100 mie|excel noi[rk] framboi\w*)\b/.test(plain))return 'kitchen';
+ if(/^\s*(?:whol[e]?|multigrain)\s+wheat\s+rolls?\s*$/i.test(literal))return 'kitchen';
+ // A damaged till prefix is not food evidence by itself. Require a
+ // recognizable flavour on an otherwise ambiguous beverage line.
+ if(/^\s*(?:s[i1j]pw\s+)?(?:lychees?|str?wbr+ry|strawberr(?:y|ies))\s*$/i.test(literal))return 'kitchen';
+ // https://www.lays.nl/producten/lays-gourmet-original
+ if(/^\s*lay['’]?s\s+gourmet(?:\s+original)?\s*$/i.test(literal))return 'kitchen';
+ // Distinctive product families in retailer listings. A generic word like
+ // "pure" or "carb" alone cannot establish a destination.
+ // https://www.auchan.fr/tranquille-la-carbonite-litiere-minerale-pour-chat/pr-C1748635
+ if(/^\s*tranquille\s+(?:la\s+)?carb(?:onite)?[. ]*$/i.test(literal))return 'household';
+ // https://www.supermarktcheck.de/netto-marken-discount/sortiment/backwaren/?page=19&sort=default
+ if(/^\s*kornm(?:ue|ü)hle\s+das\s*pure(?:\s+haferbrot)?(?:\s*\d+\s*g)?\s*$/i.test(literal))return 'kitchen';
  label=literal.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O');
- const expanded=words(label).join(' '),folded=expanded.normalize('NFD').replace(/\p{M}/gu,'');return household.test(label)||household.test(expanded)||frenchHousehold.test(label)||/\bTAB\.?L[-\s]?VAISS|\bESSUIE[-\s]?TOUT\b|\bDEMAK\s*UP\s+DISQ\b|\bLITI[EÈ]RE\b|\b(?:CAT|DOG|PET)\s+FOOD\b|\bP\s*\/\s*(?:CHAT|CHIEN)\b/i.test(label)?'household':food.test(label)||food.test(expanded)||groundedFoodTypes.test(expanded)||frenchFood.test(folded)||frenchStaples.test(folded)||frenchPantryTypes.test(folded)||verifiedFrenchChocolate.test(label)||dutchFood.test(label)||germanFood.test(label)||germanGroceries.test(label)||germanGroceries.test(literal)||italianFood.test(label)||/\beggplants?\b/i.test(expanded)||/\btom\s+(?:diced|crushed|whole)\b|\b5050\b.*\bsweet\b.*\bsalty\b|\b(?:coke\s+diet|diet\s+coke)\b/i.test(expanded)?'kitchen':'';
+ const expanded=words(label).join(' '),folded=expanded.normalize('NFD').replace(/\p{M}/gu,'');return household.test(label)||household.test(expanded)||frenchHousehold.test(label)||/\bTAB\.?L[-\s]?VAISS|\bESSUIE[-\s]?TOUT\b|\bDEMAK\s*UP\s+DISQ\b|\bLITI[EÈ]RE\b|\b(?:CAT|DOG|PET)\s+FOOD\b|\bP\s*\/\s*(?:CHAT|CHIEN)\b/i.test(label)?'household':food.test(label)||food.test(expanded)||groundedFoodTypes.test(expanded)||pantryStaples.test(label)||frenchFood.test(folded)||frenchStaples.test(folded)||frenchPantryTypes.test(folded)||verifiedFrenchChocolate.test(label)||dutchFood.test(label)||germanFood.test(label)||germanGroceries.test(label)||germanGroceries.test(literal)||italianFood.test(label)||/\beggplants?\b/i.test(expanded)||/\btom\s+(?:diced|crushed|whole)\b|\b5050\b.*\bsweet\b.*\bsalty\b|\b(?:coke\s+diet|diet\s+coke)\b/i.test(expanded)?'kitchen':'';
 }
 // The abbreviated Beretta Praga sandwich is verified as a ham product by its
 // retailer listing: https://www.coopshop.it/product/tramezzino-praga-beretta140g
 const excludedFood=/\b(?:meat|beef|pork|chicken|drumsticks?|fish|seafood|shrimp|bacon|ham|sausage|beer|lager|wine|vodka|whisky|whiskey|coors\s+light|thon|thunfisch|(?:brat)?herings?\w*|poisson|poulet|poule|jambon|jamb\.|porc|agneau|canard|saucisson|viande|sardines?|maquereaux?|boeuf|bœuf|vins?|champagnes?|cr[eé]mant|ci[do]re(?:bret)?|salam[i1]|schinkenw\S*|h[aä]hnchen\S*|pollo|suino|ga[mn]beretti|baccal[aà]|bresaola|mortad(?:ella)?|prosciutto|prosc\.?|salmone|luganeghe|birra|neipa|(?:double\s+)?ipa)\b|\b(?:FLTS?\s+DE\s+MAQ\b|AOC\s+RG\b)|\bsteak\s+hach[eé](?!\p{L})|\bberetta\s+tram\.?\s*praga\b/iu;
-const frenchExcluded=/\b(?:crabe|saumo[n]?)\b/i;
+// https://www.auchan.fr/henri-raffin-diots-saucisses-de-savoie-fumees-a-l-ancienne/pr-C1221306
+// https://www.e.leclerc/fp/flammekueche-alsacienne-600-g-nos-regions-ont-du-talent-3564709162201
+// https://laflaquecraftbeer.be/
+const frenchExcluded=/\b(?:crabe|saumo[n]?|choriz[o0]|diots?\s+(?:de\s+)?savoie|pastrami|deufs\s+sol|flammekueche\s+alsaci\w*[\s.]*nrt|(?:33|75)\s*cl\s+la\s+flaque)\b/i;
 // An OCR label cannot establish whether a ripened cheese uses animal rennet.
 // Paneer is acid-set; otherwise leave cheese products unassigned for review.
-const uncertainRennet=/\b(?:cheese|fromage|from\.?past|f\.?frais\b|st\s+moret|morbier|fourme|brie|camembert|camem\w*|limburger\w*|gruy[eè]re|gouda|cheddar|parmesan|feta|emmental|k[aä]se\w*|kaese\w*|padano|asiago|mozzarel[1l]a|mozzarelle|robiola)\b/i;
+const uncertainRennet=/\b(?:cheese|fromages?|raclette|maasdam|rocamadour|from\.?past|f\.?frais\b|st\s+moret|morbier|fourme|brie|camembert|camem\w*|limburger\w*|gruy[eè]re|gouda|cheddar|parmesan|feta|emmental|k[aä]se\w*|kaese\w*|padano|asiago|mozzarel[1l]a|mozzarelle|robiola)\b/i;
 // A gift card is a purchased expense but never stock, even at a grocery store.
 const nonStock=/\b(?:e?gift\s*cards?|doordash\s*\d+\s*x\s*\d+)\b/i;
 export function supportedName(proposed,receiptName){
@@ -178,12 +213,18 @@ function catalogMatch(row,retailer){
  const printed=new Set(labelKey(row.receiptName||row.name).replace(/\bCRLSH\b/g,'CRUSH').split(' '));
  return catalogTermsMatch(entry,printed)?entry:null;
 }
-function merchantProduct(receiptName,colesLogo,merchant){
+function merchantProduct(receiptName,colesLogo,merchant,row){
  // Coles prints its own brand on every product after a standalone store logo.
  // Require that logo on this receipt; a word at the start of a product alone
  // is not enough evidence to discard it.
  if(colesLogo&&/^COLES\s+/i.test(receiptName)){
   const product=receiptName.replace(/^COLES\s+/i,'').replace(/^SIMPLY\s+(?=LENTILS\b)/i,'');
+  // "CA" is a clipped packaging description on the matching can.
+  // https://www.coles.com.au/product/coles-baked-beans-canned-regular-425g-145557
+  if(/^BAKED BEANS CA$/i.test(product)&&row.packSize===425&&/^g(?:ram)?$/i.test(row.packUnit))return 'Baked beans';
+  // Keep the exclusion on the printed chicken label. The shortened title
+  // need not guess between corn and cream for an isolated C.
+  if(/^CHICKEN C SOUP$/i.test(product))return 'Chicken soup';
   if(receiptSection(product))return product[0].toUpperCase()+product.slice(1).toLowerCase();
  }
  if(merchant.length<2)return '';
@@ -205,24 +246,101 @@ const brandTrimWords=new Set([...protectedWords,...'wasabi in tube family size l
 // The product must be identifiable independently of the prefix. Keep the
 // entire descriptive phrase, including variety, preparation and fat content.
 const productFamilies=[
+ [/^pc\s+/i,/\b(?:buns?|bread|rolls?|bagels?|milk|butter|coffee|rice|flour|yogurt)\b/i],
+ [/^valentina\s+/i,/\bsauce\b/i],
+ [/^(?:canada dry|cd)\s+/i,/\bginger ale\b/i],
+ [/^kir(?:a)?tiraj\s+/i,/\b(?:mathia|papad|khakhra)\b/i],
+ [/^(?:fairlife|frlf)\s+/i,/\bmilk\b/i],
  [/^naya\s+/i,/\bwaters?\b/i],
  [/^(?:lactantia|verka|savera)\s+/i,/\b(?:milk|ghee|butter|paneer|cream|dahi|yogurt)\b/i],
  [/^cedar\s+/i,/\b(?:condensed|evaporated)\s+milk\b/i],
  [/^wagh\s+bak(?:a)?ri\s+/i,/\btea\b/i],
  [/^(?:angur|laxmi)\s+/i,/\b(?:dal|flour|rice|chill?i)\b/i],
  [/^(?:mdh|mtr)\s+/i,/\b(?:masala|chutney|idli|spice)\b/i],
- [/^(?:raju|balaji|shalini)\s+/i,/\b(?:gathiya|sev|chevdo|khakhra)\b/i]
+ [/^(?:raju|balaji|shalini)\s+/i,/\b(?:gathiya|sev|chevdo|khakhra|crunchem|masala)\b/i],
+ [/^madhur\s+/i,/\bsugar\b/i],
+ [/^(?:mm|g\.?c\.?|mirch masala)\s+/i,/\b(?:peanuts?|flour|peas|flax|dal|rice)\b/i],
+ [/^(?:rm|dp|mdhi|mo[dh]i)\s+/i,/\b(?:paneer|burgers?|papad|yogurt|khari)\b/i],
+ [/^muzda\s+/i,/\b(?:makhania|perwali)\b/i]
 ];
+function displayOrder(product){
+ const name=product.toLowerCase().replace(/^(cashews?|peanuts?|almonds?|green peas|sesame seeds?|tomatoes?|tomato|cucumbers?|eggplants?|spinach|cola|coke|milk)\s+(split|whole|brown|white|black|roma|english|baby|bunched|diet|\d+(?:[.,]\d+)?%)$/i,'$2 $1');
+ return name.replace(/\p{L}/u,c=>c.toUpperCase());
+}
+// Translate recognizable supermarket vocabulary only when the headings
+// establish Dutch as the language. Keep unfamiliar words for manual review.
+const dutchProducts=new Map(Object.entries({
+ aardappelen:'potatoes',aardbeien:'strawberries',appels:'apples',bloemkool:'cauliflower',
+ tomaten:'tomatoes',trostomaten:'vine tomatoes',tomatenblokjes:'diced tomatoes',
+ bleekselderij:'celery',broccoli:'broccoli',winterpeen:'carrots',wortelen:'carrots',
+ bananen:'bananas',mandarijnen:'mandarins',komkommer:'cucumber',bieslook:'chives',
+ spinazie:'spinach',sinaasappelsap:'orange juice',appelsap:'apple juice',melk:'milk',
+ kaasbroodje:'cheese pastry',geitenkaas:'goat cheese',parmigiano:'parmigiano',
+ deeg:'dough',kruidnoten:'kruidnoten',linzen:'lentils',kwark:'quark',slagroom:'whipping cream',
+ kikkererwten:'chickpeas',rijst:'rice',volkorenbrood:'whole wheat bread',shiraz:'shiraz'
+}));
+function dutchDisplay(label){
+ const text=label.toLowerCase().replace(/^(?:[t1]|[①-⑨])\s+/u,'').replace(/^cocktail(?=trostomaten)/,'cocktail ')
+  .replace(/\b(biol[q0]gische|bio\+?)\s+/g,'biologische ').replace(/\bbroccolt[i1]?$/,'broccoli')
+  .replace(/\bkaasbro[od]{2}j8$/,'kaasbroodje').replace(/\bsinaasappel sap$/,'sinaasappelsap');
+ if(/^lay['’]?s gourmet(?: original)?$/.test(text))return 'Potato chips';
+ const parts=text.replace(/^(?:sanlucar|beemster|bettine|melkan|tante fanny|gw[o0c]on|bolletje|stoney creek|hak|zu[i1t]velmeester)\s+/,'').split(/\s+/);
+ const noun=dutchProducts.get(parts.pop());
+ if(!noun)return '';
+ const modifiers=new Map([['biologische','organic'],['biologisch','organic'],['vers','fresh'],['verse','fresh'],['cocktail','cocktail'],['volle','whole'],['magere','low-fat']]);
+ if(!parts.every(p=>modifiers.has(p)))return '';
+ return [...parts.map(p=>modifiers.get(p)),noun].join(' ').replace(/^\p{L}/u,c=>c.toUpperCase());
+}
 function printedProduct(label){
+ if(/^hle\s+oliv\w*\s+b\s*[io0]?\s*o$/i.test(label))return 'Olive oil';
+ if(/^b[o0]sto\s+medit\w+$/i.test(label))return 'Rice';
+ if(/^nestle['’ ]*fitness\s+classic\w*(?:\s+gr)?$/i.test(label))return 'Cereal';
+ if(/^gomme\s+nettoyante\b/i.test(label))return 'Cleaning sponge';
+ if(/^batonnets?\s+recharg\w*[., ]+inell\b/i.test(label))return 'Cotton swabs';
+ if(/^plantation\s+doset\w*[., ]+corse\b/i.test(label))return 'Coffee pods';
+ const withoutUnit=label.replace(/\s*\((?:lbs?|kgs?|each|ea|pcs?)\)\s*$/i,'').trim();
+ if(withoutUnit!==label&&receiptSection(withoutUnit)&&receiptSection(withoutUnit)===receiptSection(label))return printedProduct(withoutUnit)||displayOrder(withoutUnit);
+ // Keep a percentage even when the brand appears between it and the food.
+ const dairy=label.match(/^(\d{1,2}(?:[.,]\d{1,2})?%)\s+(?:lactantia|verka|savera)\s+((?:(?:heavy|whipping|whole|light)\s+)?(?:milk|cream|yogurt))$/i);
+ if(dairy)return dairy[1]+' '+displayOrder(dairy[2]);
  if(/^(?:craft|kraft)\s+(?:\d+(?:[.,]\d+)?\s*L\s+)?kcp$/i.test(label))return 'Ketchup';
+ // Preserve the full receipt text, including the roll length or package
+ // count. Only the display name drops the size.
+ // https://alcan.ca/en/foil
+ if(/^alcan\s+(?:alumin(?:um|ium)\s+)?foil(?:\s+\d{1,3}(?:\s*(?:ft|feet|m))?)?$/i.test(label))return 'Foil';
+ if(/^whol\s+wheat\s+(?:bread|buns?|rolls?|tortillas?|flour)$/i.test(label))return displayOrder(label.replace(/^whol\b/i,'whole'));
+ // https://www.brars.com/products/malai-paneer-375g
+ if(/^brar['’]?s\s+malai\s+pan(?:eer)?$/i.test(label))return 'Malai paneer';
+ // Identify a family by both the brand and printed variety. Never map a
+ // bare brand, pack number or an isolated spelling fragment to a product.
+ // https://marchepatel.com/product/sun-brand-superior-saffron-1-kgm/
+ if(/^sun brand superior s[ea]ffro(?:n|ng)$/i.test(label))return 'Saffron';
+ // https://britannia-international.com/products/product-type/crackers/50-50-sweet-salty/
+ if(/^(?:br|britannia)\s+50[- ]?50\s+sweet\s*(?:&|and)\s*salty(?:\s+family)?$/i.test(label))return 'Sweet & salty crackers';
+ // https://www.southasiancentral.ca/product/deep-spice-upvas-moraiyo-400g/
+ if(/^upav?as\s+deep\s+(?:spice\s+)?moraiyo\s*\.?$/i.test(label))return displayOrder(label.replace(/\s+deep\s+(?:spice\s+)?/i,' ').replace(/\s*\.$/,''));
+ // Keep the ingredients on a wrapped snack label, including both halves
+ // of a name separated by a brand. A legible "spicy" also stays visible.
+ // https://www.balajiwafers.com/products/farali-chevdo
+ const wrapped=label.match(/^(?:(spicy|sweet|mild|picy)\s+)?mixture\s+(.+?)\s+balaj[i1]\s+((?:farali\s+)?chevdo)$/i);
+ if(wrapped&&/^[\p{L}& ]+$/u.test(wrapped[2])){
+  const flavor=wrapped[1]&&wrapped[1].toLowerCase()!=='picy'?wrapped[1]+' ':'';
+  const name=flavor+wrapped[2]+' '+wrapped[3];
+  if(supportedName(name,label))return displayOrder(name);
+ }
+ // A shop name can also contain a food word. Only strip the complete
+ // prefix if the following words establish a separate staple and variety.
+ if(/^mirch masala\s+(?:raw|whole|split|roasted|hand[vw]a|wheat|rice)\s+(?:peanuts?|flour|cashews?|almonds?)$/i.test(label))return displayOrder(label.replace(/^mirch masala\s+/i,''));
  if(/^(?:fm\s+)?mini cuc$/i.test(label))return 'Mini cucumbers';
  if(/^wmelon red sdls$/i.test(label))return 'Red seedless watermelon';
  for(const [brand,type] of productFamilies){
   if(!brand.test(label))continue;
   const product=label.replace(brand,'').trim();
   if(!type.test(product)||receiptSection(product)!=='kitchen'||!supportedName(product,label))return '';
-  return product.toLowerCase().replace(/\p{L}/u,c=>c.toUpperCase());
+  return displayOrder(product);
  }
+ const reordered=displayOrder(label);
+ if(reordered.toLowerCase()!==label.toLowerCase()&&receiptSection(label)==='kitchen'&&supportedName(reordered,label))return reordered;
  return '';
 }
 function normalizedReceiptName(receiptName,italianColumns=false){
@@ -325,22 +443,62 @@ function repeatedNames(items){
  }
  return items;
 }
+// Look for related flavours on the same bill. An unexplained short prefix
+// alone might be a meaningful variety. Require different products, related
+// barcodes, consistent spelling and an identifiable fruit on every row.
+// No price, external search or earlier household scan participates.
+function variantNames(rows){
+ const groups=new Map(),result=new Map();
+ for(const row of rows){
+  const code=String(row.itemNumber||'');
+  if(!/^\d{11,13}$/.test(code)||row.department==='household'||row.department==='exclude')continue;
+  const print=row.receiptName||row.name||'';
+  const match=print.match(/^([A-Z][A-Z01]{2,4})\s+(mango|lychee|lemon|orange|apple|lime|peach|grape|guava|pineapple|blueberry|strawberry|str?wbr+ry)$/i);
+  if(!match||receiptSection(match[1])||protectedWords.has(match[1].toLowerCase())||
+     (match[1].match(/[AEIOU]/gi)||[]).length>1||
+     /^(?:diet|fresh|light|free|dried|sweet|pure|mini|wild|juice|iced|baby|sour|ripe|pink|red|pkd|local|wht|green|black|gold|whole|extra|large|small|zero)$/i.test(match[1]))continue;
+  const key=code.slice(0,8)+'-'+match[1].toUpperCase().replace(/[1J]/g,'I').replace(/0/g,'O');
+  if(!groups.has(key))groups.set(key,[]);
+  groups.get(key).push({row,code,flavour:match[2].toLowerCase().replace(/^str?wbr+ry$/,'strawberry')});
+ }
+ for(const group of groups.values()){
+  if(new Set(group.map(item=>item.code)).size<2||new Set(group.map(item=>item.flavour)).size<2)continue;
+  for(const item of group)result.set(item.row,displayOrder(item.flavour));
+ }
+ return result;
+}
 export function identifyReceiptItems(rows,annotations=[],receiptText=''){
  const lines=String(receiptText||'').split(/\r?\n/),header=lines.find(line=>line.trim())||'';
  const retailer=costcoEvidence(receiptText,lines,header)?'costco':/^\s*Walmart\b/i.test(header)?'walmart':/^\s*LCB[O0]\b/i.test(header)?'lcbo':'';
  const colesLogo=lines.slice(0,5).some(line=>/^Coles$/i.test(line.trim()));
  const merchant=/\b(?:grocer(?:y|ies)|market|mart|supermarket|store|wholesale|foodmart)\b/i.test(header)&&!/\d+[.,]\d{2}\s*(?:[A-Z*]{0,2})?\s*$/i.test(header)?labelKey(header).split(' '):[];
  const italianColumns=/DESCRIZI(?:ONE|OME)/i.test(receiptText)&&/IVA\s+PREZZ[O0]/i.test(receiptText);
- return repeatedNames(reconcileRepeatedLabels(rows).map(row=>{
+ const dutchColumns=lines.some(l=>/^aant\.?\s+omschr[i1]jving\s+prijs\s+bedrag\s*$/i.test(l));
+ const reconciled=reconcileRepeatedLabels(rows),variants=variantNames(reconciled);
+ const identified=repeatedNames(reconciled.map(row=>{
   const receiptName=row.receiptName||row.name,physical=String(row.raw||'').split('\n').map(s=>s.trim()),matches=annotations.filter(a=>physical.includes(a.source));
   const suggestions=[...new Set(matches.map(a=>qualifiedReceiptName(a.name,receiptName)).filter(Boolean))];
-  const clear=receiptSection(receiptName)||receiptSection(row.repeatedName),catalog=catalogMatch(row,retailer);
+  const translation=dutchColumns?dutchDisplay(receiptName):'';
+  const clear=receiptSection(receiptName)||receiptSection(row.repeatedName)||(translation&&receiptSection(translation)),catalog=catalogMatch(row,retailer);
   // This exact printed seasoning has a manufacturer ingredient listing marked
   // plant-based; "meat" describes its intended dish, not its ingredients.
   // The exception must not extend to unverified meat-flavoured products.
   const plantBasedSeasoning=/^TOMAX STEAM MEAT 5 SPICES PDR$/i.test(receiptName)?{name:'Five-spice powder',section:'kitchen',source:'https://www.tomax.com.tw/product/ins.php?index_id=134'}:null;
-  const verified=catalog&&(!clear||clear===catalog.section)?catalog:plantBasedSeasoning,merchantName=merchantProduct(receiptName,colesLogo,merchant);
-  const product=printedProduct(receiptName);
+  // A weighed produce code and a matching printed description are both
+  // needed. The same digits on a packaged item could be an unrelated SKU.
+  const tomato=String(row.itemNumber)==='4664'&&['kg','lb','g'].includes(row.unit)&&
+   /^to[mv]\s+gh\s+red$/i.test(receiptName)?{name:'Red greenhouse tomatoes',section:'kitchen',source:'https://www.redsunfarms.ca/our-vegetables/traditional'}:null;
+  // UPC with or without the terminal check digit. Match the fat percentage
+  // and dairy label too, so another product cannot inherit this identity.
+  const milk=/^81162002178(?:4)?$/.test(String(row.itemNumber||''))&&
+   /^(?:f[aer]{1,2}lf|fairlife)\s+milk\s+2%$/i.test(receiptName)?
+   {name:'2% Milk',section:'kitchen',source:'https://www.foodbasics.ca/aisles/dairy-eggs/milk-cream-butter/2-whole-milk/2-lactose-free-milk/p/811620021784'}:null;
+  const verified=catalog&&(!clear||clear===catalog.section)?catalog:plantBasedSeasoning||tomato||milk,merchantName=merchantProduct(receiptName,colesLogo,merchant,row);
+  // A short produce abbreviation can lose a single stroke. Require both
+  // the full miniature-produce prefix and a printed food department.
+  const produce=row.department==='kitchen'&&/^FM MINI C[JV]C$/i.test(receiptName)&&
+   /\b\d{5,}[\d/O:]{3,}\s+FM MINI C[JV]C\s+H?MRJ\b/i.test(row.raw||'')?'Mini cucumbers':'';
+  const product=translation||variants.get(row)||produce||printedProduct(row.repeatedName||receiptName);
   const name=/^SURATI\s+BHINDI$/i.test(receiptName)?'Bhindi':verified?verified.name:merchantName||product||(suggestions.length===1?suggestions[0].trim():row.repeatedName||normalizedReceiptName(receiptName,italianColumns));
   const sections=[...new Set(matches.map(a=>a.section==='pantry'?'kitchen':a.section==='household'?'household':'').filter(Boolean))];
   // A clear printed product type wins over a contradictory model category.
@@ -350,11 +508,30 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   // spinach filling can override the section, but an explicit meat word cannot.
   const vegetarianPasta=/\b(?:tortellini|ravioli)\b.*\b(?:ricott|epin|spinach|fromage|cheese)/i.test(receiptName)&&!excludedFood.test(receiptName);
   const buckwheatGalette=/\b\d*galet\w*\b.*\bsarrasin\b/i.test(receiptName);
-  const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||frenchExcluded.test(receiptName)||frenchNonveg.test(receiptName)||germanMeat.test(receiptName)||dutchWine.test(receiptName))&&!plantBasedSeasoning||excludedEggs.test(receiptName)||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName);
-  const rennetReview=(uncertainRennet.test(receiptName.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O'))||dutchRennetReview.test(receiptName))&&!/\b(?:paneer|vegan|plant.based|vegetarian|microbial\s+rennet)\b/i.test(receiptName);
+  const foldedName=receiptName.normalize('NFD').replace(/\p{M}/gu,'');
+  const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||frenchExcluded.test(receiptName)||frenchNonveg.test(receiptName)||germanMeat.test(receiptName)||dutchWine.test(receiptName))&&!plantBasedSeasoning||nonVegetarianTypes.test(receiptName)||excludedEggs.test(receiptName)||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName)||/\bsalam[lt]\b/i.test(receiptName);
+  const rennetReview=(uncertainRennet.test(foldedName.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O'))||dutchRennetReview.test(receiptName)||/\bsir(?:a|evi)?\s+(?:list|tvrdi|ribani)|\b(?:tvrdi|ribani)\s+sir\b/i.test(receiptName))&&!/\b(?:paneer|vegan|plant.based|vegetarian|microbial\s+rennet)\b/i.test(receiptName);
   const dessertReview=/\bmousse\b/i.test(receiptName)&&!/\b(?:vegan|plant.based|vegetarian)\b/i.test(receiptName);
-  const section=excluded||rennetReview||dessertReview?'':clear||verified?.section||(vegetarianPasta?'kitchen':'')||(['kitchen','household'].includes(row.department)?row.department:'')||(sections.length===1?sections[0]:'');
-  const ingredientWarning=rennetReview?'Check whether this cheese contains animal rennet before adding it to a vegetarian pantry.':dessertReview?'Check the ingredients of this mousse before adding it to a vegetarian pantry.':'';
-  return {...row,name,receiptName,section,...(excluded?{excludedFromPantry:true,exclusionReason:nonStock.test(receiptName)?'non-stock':'vegetarian'}:{}),...(ingredientWarning?{warning:[row.warning,ingredientWarning].filter(Boolean).join(' ')}:{}),nameSource:verified?'verified-catalog':merchantName&&name===merchantName?'merchant-prefix':row.repeatedName&&name===row.repeatedName?'repeated-label':name===receiptName?(row.ocrName?'repeated-label':'receipt'):product||name===normalizedReceiptName(receiptName,italianColumns)?'normalized-receipt':'suggestion',...(verified?{catalogSource:verified.source}:{})};
+  // This style often contains ham. Preserve the label for review unless
+  // the receipt explicitly identifies a vegetarian alternative.
+  const toppingReview=/\bcapricciosa\b/i.test(receiptName)&&! /\b(?:vegan|plant.based|vegetarian|vegetarijanska)\b/i.test(receiptName);
+  const section=excluded||rennetReview||dessertReview||toppingReview?'':clear||verified?.section||(vegetarianPasta?'kitchen':'')||(product&&receiptSection(product))||(['kitchen','household'].includes(row.department)?row.department:'')||(sections.length===1?sections[0]:'');
+  const ingredientWarning=toppingReview?'Check the toppings for meat before adding this product to a vegetarian pantry.':rennetReview?'Check whether this cheese contains animal rennet before adding it to a vegetarian pantry.':dessertReview?'Check the ingredients of this mousse before adding it to a vegetarian pantry.':'';
+  // Keep the food classification separate from permission to import. A
+  // suggested destination never counts as an explicit ingredient review.
+  const suggestion=ingredientWarning&&!excluded?{suggestedSection:'kitchen'}:{};
+  return {...row,name,receiptName,section,...suggestion,...(excluded?{excludedFromPantry:true,exclusionReason:nonStock.test(receiptName)?'non-stock':'vegetarian'}:{}),...(ingredientWarning?{warning:[row.warning,ingredientWarning].filter(Boolean).join(' ')}:{}),nameSource:verified?'verified-catalog':merchantName&&name===merchantName?'merchant-prefix':row.repeatedName&&name===row.repeatedName?'repeated-label':name===receiptName?(row.ocrName?'repeated-label':'receipt'):product||name===normalizedReceiptName(receiptName,italianColumns)?'normalized-receipt':'suggestion',...(verified?{catalogSource:verified.source}:{})};
  }));
+ // On some tills the first printed field is the pack size. Retain that
+ // prefix in the review label when it agrees with the measured size. Keep
+ // the pre-existing item key so rescanning cannot create a second import.
+ for(const item of identified){
+  if(!item.packSize||item.itemNumber||item.measurementConflict||item.ocrName)continue;
+  const prefix=item.raw?.match(/^(\d+(?:[.,]\d{1,3})?)\s*(kg|g|ml|l)\s+/i);
+  if(!prefix||Number(prefix[1].replace(',','.'))!==item.packSize||prefix[2].toLowerCase()!==item.packUnit)continue;
+  if(!item.raw.slice(prefix[0].length).startsWith(item.receiptName))continue;
+  item.ocrName=item.receiptName;
+  item.receiptName=prefix[0]+item.receiptName;
+ }
+ return identified;
 }

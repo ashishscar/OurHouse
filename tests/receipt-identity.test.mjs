@@ -3,6 +3,29 @@ import assert from 'node:assert/strict';
 import {identifyReceiptItems,receiptSection,supportedName,qualifiedReceiptName} from '../receipts/identity.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 import {parseReceipt,auditReceipt} from '../receipts/parser.mjs';
+test('front-of-label sizes remain visible in review without changing the import identity',()=>{
+ const [r]=identifyReceiptItems(parseReceipt('650ML TEST JUICE 3.05'));
+ assert.equal(r.receiptName,'650ML TEST JUICE');assert.equal(r.ocrName,'TEST JUICE');
+ assert.deepEqual([r.qty,r.unit,r.amount],[650,'ml','3.05']);
+ assert.doesNotMatch(r.name,/650/);
+});
+test('specific household, egg and meat labels override the grocery department',()=>{
+ const items=identifyReceiptItems(['GOMME NETTOYANTE','TORTILLA CHORIZ0','TEST DEUFS SOL','TEST WRAP X4','TEST FROMAGÈ'].map(name=>({name,department:'kitchen'})));
+ assert.deepEqual(items.map(r=>[r.section,!!r.excludedFromPantry]),[['household',false],['',true],['',true],['kitchen',false],['',false]]);
+ assert.match(items.at(-1).warning,/rennet/);
+});
+test('recognizable families retain food varieties and packaging stays in the printed label',()=>{
+ const labels=['PC WHEAT BUNS','WHOL WHEAT ROLLS','ALCAN FOIL 75FT','ALCAN BLUE 75FT','CD GINGER ALE ZERO','MIXTURE CORN & PEANUT BALAJI FARALI CHEVDO','LYCHEE','LYCHEE HAND SOAP'];
+ const rows=identifyReceiptItems(labels.map(name=>({name,raw:name})));
+ assert.deepEqual(rows.map(r=>r.receiptName),labels);
+ assert.deepEqual(rows.slice(0,6).map(r=>r.name),['Wheat buns','Whole wheat rolls','Foil','ALCAN BLUE 75FT','Ginger ale zero','Corn & peanut farali chevdo']);
+ assert.deepEqual(rows.map(r=>r.section),['kitchen','kitchen','household','','kitchen','kitchen','kitchen','household']);
+});
+test('weighed produce lookup requires both a code and a matching description',()=>{
+ const item={name:'TOM GH RED',itemNumber:'4664',unit:'lb'};
+ const rows=identifyReceiptItems([item,{...item,itemNumber:'4650'},{...item,unit:'pcs'},{...item,name:'APPLE'}]);
+ assert.deepEqual(rows.map(row=>row.name),['Red greenhouse tomatoes','TOM GH RED','TOM GH RED','APPLE']);
+});
 test('German produce is pantry food while fish is excluded and ripened cheese needs review',()=>{
  const text='SAMPLE MARKET\nJALAPENOS 190G 1.29\nSILBERZWIEBELN 190G 0.99\nMAISKOELBCHEN 190G 1.19\nFRISCHMILCH 1L 0.95\nSKNOBLAUCH-PETERSILIE100G 1.99\nTHUNFISCH 195G 1.11\nBRATHERINGSFILET 200G 1.99\nLIMBURGER 200G 1.99\nTOTAL 11.50';
  const rows=identifyReceiptItems(parseReceipt(text),[],text);
@@ -268,7 +291,8 @@ test('unnumbered repeated purchases use a unique printed spelling without mergin
  const rows=names.map(name=>({name,raw:name+' $8.99',amount:'8.99',qty:1,unit:'pcs'}));
  const fixed=identifyReceiptItems(rows);
  assert.equal(fixed.length,5);
- assert.deepEqual(fixed.map(row=>row.name),Array(5).fill('35% Lactantia Whipping Cream'));
+ assert.deepEqual(fixed.map(row=>row.name),Array(5).fill('35% Whipping cream'));
+ assert.deepEqual(fixed.map(row=>row.receiptName),names);
  assert.deepEqual(fixed.map(row=>row.section),Array(5).fill('kitchen'));
  assert.equal(fixed[1].receiptName,names[1]);
  assert.equal(fixed[3].receiptName,names[3]);
@@ -469,11 +493,30 @@ test('short till prefixes are removed only when remaining printed words identify
 test('a verified Coles header shortens names and keeps nonvegetarian soup out of pantry',()=>{
  const text='Tax Invoice ABN: 45 004 189 708\nColes\nTEST ALTONA\nCOLES SIMPLY LENTILS 420GRAM $1.90\n2 @ $0.95 EACH\nCOLES SEASONING 40GRAM $2.50\n2 @ $1.25 EACH\nCOLES CHICKEN C SOUP 430GRAM $5.60\n2 @ $2.80 EACH';
  const rows=identifyReceiptItems(parseReceipt(text),[],text);
- assert.deepEqual(rows.map(row=>[row.name,row.section]),[['Lentils','kitchen'],['Seasoning','kitchen'],['Chicken c soup','']]);
+ assert.deepEqual(rows.map(row=>[row.name,row.section]),[['Lentils','kitchen'],['Seasoning','kitchen'],['Chicken soup','']]);
+ assert.equal(rows[2].receiptName,'COLES CHICKEN C SOUP');
  assert.equal(rows[2].excludedFromPantry,true);
  assert.equal(rows[0].receiptName,'COLES SIMPLY LENTILS');
  const unverified=text.replace('\nColes\n','\nOther store\n');
  assert.equal(identifyReceiptItems(parseReceipt(unverified),[],unverified)[0].name,'COLES SIMPLY LENTILS');
+});
+
+test('related flavours need distinct barcodes on the same receipt and retain their evidence',()=>{
+ const a={name:'ZXQ LEMON',itemNumber:'90000001011'},b={name:'ZXQ PEACH',itemNumber:'90000001012'};
+ assert.deepEqual(identifyReceiptItems([a,b]).map(x=>[x.name,x.receiptName]),[['Lemon','ZXQ LEMON'],['Peach','ZXQ PEACH']]);
+ for(const other of [{...b,itemNumber:a.itemNumber},{...b,itemNumber:'90000003012'},{...b,department:'household'},a]){
+  assert.equal(identifyReceiptItems([a,other])[0].name,a.name);
+ }
+ assert.equal(identifyReceiptItems([a])[0].name,a.name);
+ assert.deepEqual(identifyReceiptItems([{...a,name:'PINK LEMON'},{...b,name:'PINK PEACH'}]).map(x=>x.name),['PINK LEMON','PINK PEACH']);
+});
+
+test('a dairy barcode cannot override a contradictory product or percentage',()=>{
+ const sample={name:'FRLF MILK 2%',itemNumber:'811620021784'};
+ const rows=identifyReceiptItems([sample,{...sample,name:'FRLF MILK 1%'},{...sample,name:'HAND SOAP'}]);
+ assert.equal(rows[0].name,'2% Milk');
+ assert.notEqual(rows[1].name,'2% Milk');
+ assert.equal(rows[2].section,'household');
 });
 
 test('a recognizable product survives a missing or incomplete AI label with its variety intact',()=>{
@@ -492,4 +535,34 @@ test('abbreviated produce stays separate from cleaning products and from opaque 
  const rows=identifyReceiptItems(['FM MINI CUC','WMELON RED SDLS','SIPW STWBRRY','PHILA SOFT PLAIN','WMELON HAND SOAP','MINI BOX'].map(name=>({name})));
  assert.deepEqual(rows.map(row=>row.section),['kitchen','kitchen','kitchen','kitchen','household','']);
  assert.deepEqual(rows.map(row=>row.name),['Mini cucumbers','Red seedless watermelon','SIPW STWBRRY','PHILA SOFT PLAIN','WMELON HAND SOAP','MINI BOX']);
+});
+
+test('regional grocery labels preserve piece counts and vegetarian review',()=>{
+ const lines=['KRUSKA 6 KOM 3.10','JABUKE 3 KOM 4.10','GRAH 250G 2.15','FARINE 1KG 2.40','PIZZA CAPRICCIOSA 5.50','SIR TVRDI 300G 6.00'];
+ const rows=documentFrom([{lines,labels:lines.map((_,line)=>({line,section:'pantry'}))}],{},{ai:true}).items;
+ assert.deepEqual(rows.map(x=>x.section),['kitchen','kitchen','kitchen','kitchen','','']);
+ assert.equal(rows[1].qty,3);assert.equal(rows[1].unit,'pcs');
+ assert.equal(rows[1].raw,lines[1]);
+ assert.match(rows[4].warning,/toppings/);assert.match(rows[5].warning,/rennet/);
+ assert.equal(receiptSection('JABUKE'),'kitchen');assert.equal(receiptSection('GRAH'),'kitchen');
+ assert.equal(receiptSection('SALATA'),'kitchen');assert.equal(receiptSection('TERRA KOM'),'');
+});
+
+test('product names preserve measurements, qualifiers and receipt evidence separately',()=>{
+ const rows=identifyReceiptItems([{name:'PEANUTS SPLIT'},{name:'ORGANIC PEARS (LB)'},{name:'MILK 2%'},{name:'UNKNOWN TYPE (LB)'}]);
+ assert.equal(rows[0].name,'Split peanuts');
+ assert.equal(rows[2].name,'2% Milk');
+ assert.equal(rows[2].receiptName,'MILK 2%');
+ assert.equal(rows[3].name,'UNKNOWN TYPE (LB)');
+});
+
+test('Dutch vocabulary requires a table header and preserves unknown identifiers and dietary review',()=>{
+ const labels=['BIOLOGISCHE AARDBEIEN','VERSE SPINAZIE','MELKAN GEITENKAAS','OPAQUE DEEG','KIP MET KAAS'];
+ const named=identifyReceiptItems(labels.map(name=>({name})),[],'Aant Omschrijving Prijs Bedrag');
+ assert.deepEqual(named.map(x=>x.name),['Organic strawberries','Fresh spinach','Goat cheese','OPAQUE DEEG','KIP MET KAAS']);
+ assert.equal(named[2].section,'');assert.equal(named[2].suggestedSection,'kitchen');
+ assert.match(named[2].warning,/rennet/);
+ assert.equal(identifyReceiptItems([{name:labels[0]}])[0].name,labels[0]);
+ assert.equal(receiptSection('CARB'),'');
+ assert.equal(receiptSection('PURE'),'');
 });

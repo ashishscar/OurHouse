@@ -6,6 +6,16 @@ import {parseReceipt} from '../receipts/parser.mjs';
 
 const quad=(x,y,w,h,slope=0)=>[[x,y],[x+w,y+slope*w],[x+w,y+slope*w+h],[x,y+h]];
 
+test('bottle decimal and separate deposit do not shift subsequent amounts onto the printed count',()=>{
+ const texts=['JUICE 0,50','3.50 B','Pfand','0.25*B','BREAD','1.25 A','CHEESE','4.50 A','Posten: 4'];
+ const boxes=texts.map((_,i)=>quad(i%2?230:20,20+Math.floor(i/2)*21,i%2?50:135,17));
+ const {lines}=assembleSpatial({texts,boxes,scores:texts.map(()=>.98)});
+ assert.deepEqual(lines,['JUICE 0,50 3.50 B','Pfand 0.25*B','BREAD 1.25 A','CHEESE 4.50 A','Posten: 4']);
+ const rows=parseReceipt(lines.join('\n'));
+ assert.deepEqual(rows.map(r=>r.amount),['3.50','1.25','4.50']);
+ assert.match(rows[0].warning,/bottle size/);
+});
+
 test('two numbered product stacks split at an empty gutter, not at a price column',()=>{
  const entries=[];
  for(let i=0;i<6;i++){
@@ -202,4 +212,24 @@ test('tilted Dutch table gives the product its gross amount before the stamp not
  assert.ok(report.lines.includes('SLAGROOM 1,34 1,34'));
  assert.ok(report.lines.includes('3 zegels'));
  assert.deepEqual(parseReceipt(report.lines.join('\n')).map(row=>[row.amount,row.packCount]),[['1.44',2],['1.34',1]]);
+});
+
+test('a numeric lookalike in an established VAT column stays with its price',()=>{
+ const entries=['B','B','8','B'].flatMap((mark,i)=>[
+  ['TEST PRODUCE '+String.fromCharCode(65+i),15,20+i*30,140],[String(i+1)+'.99 '+mark,330,20+i*30,68]
+ ]);
+ const record={texts:entries.map(a=>a[0]),boxes:entries.map(([,x,y,w])=>quad(x,y,w,16)),scores:entries.map(()=>.98)};
+ const z=assembleSpatial(record);
+ assert.equal(z.assignments.length,4);
+ assert.equal(z.lines[2],'TEST PRODUCE C 3.99 8');
+ assert.deepEqual(parseReceipt(z.lines.join('\n')).map(r=>r.amount),['1.99','2.99','3.99','4.99']);
+ record.boxes[5]=quad(240,80,68,16);
+ assert.ok(!assembleSpatial(record).assignments.some(row=>row.price===5));
+});
+
+test('separate quantity confirmation prevents a tilted price from crossing products',()=>{
+ const entries=[['12345 RED PEARS',10,5,160],['1.75',280,17,50],['(2)12346 YELLOW PEARS',10,29,170],['2 @ $2.25',10,53,90],['4.50',280,53,50]];
+ const record={texts:entries.map(a=>a[0]),boxes:entries.map(([,x,y,w])=>quad(x,y,w,18)),scores:entries.map(()=>.97)};
+ const assembly=assembleSpatial(record);
+ assert.deepEqual(assembly.lines,['12345 RED PEARS 1.75','(2)12346 YELLOW PEARS','2 @ $2.25 4.50']);
 });
