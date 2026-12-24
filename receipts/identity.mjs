@@ -292,6 +292,19 @@ function displayOrder(product){
  const name=product.toLowerCase().replace(/^(cashews?|peanuts?|almonds?|green peas|sesame seeds?|tomatoes?|tomato|cucumbers?|eggplants?|spinach|cola|coke|milk)\s+(split|whole|brown|white|black|roma|english|baby|bunched|diet|\d+(?:[.,]\d+)?%)$/i,'$2 $1');
  return name.replace(/\p{L}/u,c=>c.toUpperCase());
 }
+function clarifyPrintedName(label){
+ // These descriptions require the printed product words. Apply the short
+ // name for review and keep the source text and stock fields as read.
+ const text=label.trim().replace(/[.\s-]+/g,' ');
+ if(/^bathr[o0]{2}m tissue$/i.test(text))return 'Bathroom tissue';
+ // https://www.carrefour.fr/p/boisson-vegetale-soja-nature-bio-carrefour-bio-3270190128717
+ if(/^(?:boisson|30isson) soja (?:na|nature)$/i.test(text))return 'Plain soy drink';
+ // https://www.rewe.de/shop/p/paprika-rot-500g/1902921
+ if(/^paprika r[oa]t$/i.test(text))return 'Red bell pepper';
+ // https://www.rewe.de/shop/p/rewe-bio-nuss-nougat-creme-400g/1004052
+ if(/^(?:nuss|muss) (?:nuss|muss) [nm]ougat creme$/i.test(text))return 'Nut nougat spread';
+ return '';
+}
 // Translate recognizable supermarket vocabulary only when the headings
 // establish Dutch as the language. Keep unfamiliar words for manual review.
 const dutchProducts=new Map(Object.entries({
@@ -545,7 +558,8 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   const produce=row.department==='kitchen'&&/^FM MINI C[JV]C$/i.test(receiptName)&&
    /\b\d{5,}[\d/O:]{3,}\s+FM MINI C[JV]C\s+H?MRJ\b/i.test(row.raw||'')?'Mini cucumbers':'';
   const product=translation||variants.get(row)||produce||printedProduct(row.repeatedName||receiptName);
-  const name=/^SURATI\s+BHINDI$/i.test(receiptName)?'Bhindi':verified?verified.name:merchantName||product||(suggestions.length===1?suggestions[0].trim():row.repeatedName||normalizedReceiptName(receiptName,italianColumns));
+  const clarified=clarifyPrintedName(receiptName);
+  const name=/^SURATI\s+BHINDI$/i.test(receiptName)?'Bhindi':verified?verified.name:merchantName||product||clarified||(suggestions.length===1?suggestions[0].trim():row.repeatedName||normalizedReceiptName(receiptName,italianColumns));
   const sections=[...new Set(matches.map(a=>a.section==='pantry'?'kitchen':a.section==='household'?'household':'').filter(Boolean))];
   // A clear printed product type wins over a contradictory model category.
   // A printed department resolves otherwise opaque till labels. A specific
@@ -566,7 +580,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   // Keep the food classification separate from permission to import. A
   // suggested destination never counts as an explicit ingredient review.
   const suggestion=ingredientWarning&&!excluded?{suggestedSection:'kitchen'}:{};
-  return {...row,name,receiptName,section,...suggestion,...(excluded?{excludedFromPantry:true,exclusionReason:nonStock.test(receiptName)?'non-stock':'vegetarian'}:{}),...(ingredientWarning?{warning:[row.warning,ingredientWarning].filter(Boolean).join(' ')}:{}),nameSource:verified?'verified-catalog':merchantName&&name===merchantName?'merchant-prefix':row.repeatedName&&name===row.repeatedName?'repeated-label':name===receiptName?(row.ocrName?'repeated-label':'receipt'):product||name===normalizedReceiptName(receiptName,italianColumns)?'normalized-receipt':'suggestion',...(verified?{catalogSource:verified.source}:{})};
+  return {...row,name,receiptName,section,...suggestion,...(excluded?{excludedFromPantry:true,exclusionReason:nonStock.test(receiptName)?'non-stock':'vegetarian'}:{}),...(ingredientWarning?{warning:[row.warning,ingredientWarning].filter(Boolean).join(' ')}:{}),nameSource:verified?'verified-catalog':merchantName&&name===merchantName?'merchant-prefix':row.repeatedName&&name===row.repeatedName?'repeated-label':name===receiptName?(row.ocrName?'repeated-label':'receipt'):product||clarified||name===normalizedReceiptName(receiptName,italianColumns)?'normalized-receipt':'suggestion',...(verified?{catalogSource:verified.source}:{})};
  }));
  // On some tills the first printed field is the pack size. Retain that
  // prefix in the review label when it agrees with the measured size. Keep

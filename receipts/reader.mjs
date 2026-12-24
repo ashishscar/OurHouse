@@ -62,25 +62,6 @@ function packCandidate(text,votes,hasGrams,hasPrice){
  }
 }
 
-function productWordCandidate(text){
- // A single 0 inside an otherwise spelled-out grocery word is a common
- // thermal-print ambiguity. Keep brands and codes unless the line contains
- // another known product word and new image reads confirm the repair.
- const tokens=[...text.matchAll(/[\p{L}\p{N}]+/gu)];
- const anchors=tokens.filter(token=>token[0].length>=4&&words.has(token[0].toUpperCase()));
- if(!anchors.length)return;
- const candidates=tokens.filter(([word])=>/^\p{L}{2,}0\p{L}+$/u.test(word)&&
-  word.length>=6&&words.has(word.toUpperCase().replace('0','O')));
- if(candidates.length!==1)return;
- const [token]=candidates,[word]=token;
- const zero=word.indexOf('0'),letter=/^\p{Ll}$/u.test(word[zero-1])?'o':'O';
- const start=token.index,end=start+word.length;
- const repaired=word.replace('0',letter);
- const value=text.slice(0,start)+repaired+text.slice(end);
- const compact=s=>s.trim().replace(/\s+/gu,' ').toUpperCase();
- return {value,match:other=>compact(other)===compact(value),views:'word'};
-}
-
 // Reuse the detector's quadrilateral. A fractional offset follows the
 // baseline even when the last few characters are tilted or foreshortened.
 function subregion(q,image,left,right,height){
@@ -94,8 +75,7 @@ function subregion(q,image,left,right,height){
 const views={
  full:[[0,1,.88],[0,1,.94],[-.0125,1.0125,.94],[-.01,1.01,.9],[-.005,1.005,1.22]],
  short:[[5,.95,.93],[5,1.4,1.05],[6,.25,1],[6,1.4,1.05]],
- long:[[10,.95,.93],[10,2.3,.9],[13,.95,.93],[13,2.3,.9],[18,1.4,1.05]],
- word:[[0,1,.90],[0,1,1.08],[-.016,1.016,1.02],[.007,.993,1.15]]
+ long:[[10,.95,.93],[10,2.3,.9],[13,.95,.93],[13,2.3,.9],[18,1.4,1.05]]
 };
 function hasSeparatePrice(record,i){
  const [,right,bottom]=record.boxes[i];
@@ -116,29 +96,17 @@ function stretch(q,image,w,h){
 }
 export async function readProductText(image,record,keep,recognize){
  const boxes=[],byBox=new Map(),probes=[];
- const wordProbes=[];
  const ambiguous=record.texts.filter(t=>/^(?:\d\s*)?\*\s*\d{2}0[38]\s+\p{L}{2}/u.test(t));
  const hasGrams=record.texts.some(t=>/\d{2,4}g\b/i.test(t))||new Set(ambiguous).size>1;
  for(const [i,text] of record.texts.entries()){
   const votes=record.vote?.[i];
   record.texts[i]=decodeLabel(text,votes);
   const spec=packCandidate(text,votes,hasGrams,()=>hasSeparatePrice(record,i));
-  if(!spec){
-   const wordSpec=productWordCandidate(record.texts[i]);
-   if(wordSpec)wordProbes.push([i,wordSpec]);
-   continue;
-  }
-  addProbes(i,spec);
- }
- // Unit checks get priority within the existing per-section crop budget.
- for(const [i,spec] of wordProbes)addProbes(i,spec);
- function addProbes(i,spec){
-  if(boxes.length+views[spec.views].length>20)return;
-  const text=record.texts[i];
+  if(!spec||boxes.length+views[spec.views].length>20)continue;
   const p={i,spec,hits:0,high:0};
   probes.push(p);
   for(const [a,b,h] of views[spec.views]){
-   const full=spec.views==='full'||spec.views==='word';
+   const full=spec.views==='full';
    const q=full?stretch(record.boxes[i],image,b-a,h):
     subregion(record.boxes[i],image,Math.max(0,1-a/(text.length+1)),1+b/(text.length+1),h);
    if(keep(q)){boxes.push(q);byBox.set(q,p);}
@@ -154,7 +122,7 @@ export async function readProductText(image,record,keep,recognize){
   if(other.scores[j]>=.95)probe.high++;
  }
  for(const {hits,high,i,spec} of probes){
-  if(hits<(spec.views==='full'||spec.views==='word'?2:3)||!high)continue;
+  if(hits<(spec.views==='full'?2:3)||!high)continue;
   record.texts[i]=decodeLabel(spec.value,record.vote?.[i]);
  }
 }

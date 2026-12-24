@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 import {identifyReceiptItems,receiptSection,supportedName,qualifiedReceiptName} from '../receipts/identity.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 import {parseReceipt,auditReceipt} from '../receipts/parser.mjs';
+test('short names for damaged product phrases keep the OCR evidence and stock intact',()=>{
+ const text=['BATHRO0M TISSUE 5.25','30ISSON SOJA NA 1L 1.40',
+  'PAPRIKA RAT 500G 3.65','MuSS. MuSS-MoUgat-Creme 400G 4.20'].join('\n');
+ const rows=identifyReceiptItems(parseReceipt(text));
+ assert.deepEqual(rows.map(({name})=>name),['Bathroom tissue','Plain soy drink','Red bell pepper','Nut nougat spread']);
+ assert.deepEqual(rows.map(({receiptName,qty,amount})=>[receiptName,qty,amount]),[
+  ['BATHRO0M TISSUE',1,'5.25'],['30ISSON SOJA NA',1,'1.40'],
+  ['PAPRIKA RAT',500,'3.65'],['MuSS. MuSS-MoUgat-Creme',400,'4.20']
+ ]);
+ const ambiguous=identifyReceiptItems(parseReceipt('PAPRIKA RAT SAUCE 4.20\nTEST BATHRO0M CLEANER 2.99'));
+ assert.ok(ambiguous.every(row=>!['Red bell pepper','Bathroom tissue'].includes(row.name)));
+});
 test('tilt corrections require product context and leave the original text available',()=>{
  const labels=['LAXMI T0OR DAL','18% LACTANTLA LIGHT CREAM',"BRAR ’ S MALAI PANEER",'SWEET MIXTURE CORN BALAJT CHEVDO'];
  const items=identifyReceiptItems(labels.map(name=>({name,raw:name})));
