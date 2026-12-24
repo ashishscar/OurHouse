@@ -44,7 +44,7 @@
     },
     {
       "binding": "RECEIPT_OCR",
-      "service": "ourhouse-ocr-reader-f7a1c9c72d50"
+      "service": "ourhouse-ocr-reader-f52cd3bf0493"
     }
   ],
   "ai": {

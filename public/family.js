@@ -185,10 +185,10 @@ function clearReceiptDraft(){closeReceiptTextView();$('receiptOriginalQuick')?.r
 function cancelFamilyReceipt(keepCache=false){answerReceiptConsent(false,false);familyReceiptJob?.controller.abort();familyReceiptJob=null;clearReceiptDraft();if(!keepCache){familyReceiptCache.clear();receiptPreferenceActor='';if($('receiptUseAI'))$('receiptUseAI').checked=false;}}
 function stopReceiptReading(){cancelFamilyReceipt(true);closeAllSheets();showToast('Scan cancelled. No stock changed.');}
 function rereadReceiptLocally(){const ctx=familyReceiptContext;if(!ctx||ctx.actor!==myUid||ctx.house!==siteId||!canEdit())return;const file=ctx.file;familyReceiptCache.clear();$('receiptUseAI').checked=false;return openReceiptScan({target:{files:[file],value:''}});}
-async function receiptAISection(photo,job,band,onProgress){
+async function receiptAISection(photo,job,band,readerLane,onProgress){
  const image=await ReceiptScanner.base64(photo,job.controller.signal),headers=await window.OurHouseAuth?.headers?.();
  if(job.actor!==myUid||job.house!==siteId||job.controller.signal.aborted)throw Error('Your account changed. Scan again.');
- const response=await ReceiptScanner.deadline(fetch('/api/secure/receipt-read',{method:'POST',credentials:'same-origin',headers:{...headers,'content-type':'application/json'},body:JSON.stringify({actor:job.actor,house:job.house,consent:'cloudflare-receipt-ai-v1',image,stream:true,productLabels:true,band}),signal:job.controller.signal}),45000,job.controller.signal);
+ const response=await ReceiptScanner.deadline(fetch('/api/secure/receipt-read',{method:'POST',credentials:'same-origin',headers:{...headers,'content-type':'application/json'},body:JSON.stringify({actor:job.actor,house:job.house,consent:'cloudflare-receipt-ai-v1',image,stream:true,productLabels:true,band,readerLane}),signal:job.controller.signal}),45000,job.controller.signal);
  if(!response.ok){const data=await response.json();const error=Error(data.error||'Receipt AI is unavailable.');error.code=data.code;throw error;}
  if(!response.headers?.get('content-type')?.includes('application/x-ndjson'))return response.json();
  const reader=response.body.getReader(),decoder=new TextDecoder();let buffer='',result=null;
@@ -249,7 +249,7 @@ openReceiptScan=async event=>{
        try{
         const photo=await prepared.page(i);
         if(limited||!current())return;
-        const sectionResult=await receiptAISection(photo,job,OurHouseReceipts.sectionBand(prepared.plan.sections,i),lines=>{
+        const sectionResult=await receiptAISection(photo,job,OurHouseReceipts.sectionBand(prepared.plan.sections,i),i%2,lines=>{
          if(current())$('receiptReadProgress').textContent='Receipt AI · section '+(i+1)+' of '+pages.length+(lines?' · '+lines+' lines read…':' · reading…');
         });
         pages[i]={...sectionResult,section:prepared.plan.sections[i]};

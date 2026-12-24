@@ -214,6 +214,26 @@ function catalogMatch(row,retailer){
  const printed=new Set(labelKey(row.receiptName||row.name).replace(/\bCRLSH\b/g,'CRUSH').split(' '));
  return catalogTermsMatch(entry,printed)?entry:null;
 }
+
+function verifiedDairy(row,label){
+ if(row.packUnit!=='g'||row.measurementConflict)return null;
+ const printed=label.normalize('NFD').replace(/\p{M}/gu,'')
+  .toLowerCase().replace(/[\s.-]+/g,' ').trim();
+ const approved=(name,source)=>({name,source,section:'kitchen',animalRennet:false});
+ if(row.packSize===400&&/^st moret nature 17[, ]8\s*%\s*mg$/.test(printed)){
+  return approved('Plain cheese spread 17.8%','https://www.quiveutdufromage.com/as-fromage-vegetarien-et-fromage-vegetal-quelles-differences');
+ }
+ if(row.packSize===320&&/^fromage a tartiner madame loik fouette nature$/.test(printed)){
+  return approved('Plain whipped cheese spread','https://www.paysanbreton.com/faq');
+ }
+ if(row.packSize===125&&/^mozzarella past 19\s*%\s*u bi[o0]?$/.test(printed)&&
+    (/\bbi[o0]$/.test(printed)||/\bu\s+bi[0o]125\s*g\b/i.test(row.raw||''))){
+  // U's product record identifies the 125 g, 19% variant and its ingredients
+  // list microbial coagulant. A generic mozzarella label remains in review.
+  return approved('Organic mozzarella 19%','https://nutrifoodindex.com/product/mozzarella-au-lait-pasteurise-19-de-mg-125g');
+ }
+ return null;
+}
 // A partially printed pack can be suggested only when the maker, product
 // and surviving weight digits agree. Never override a measured quantity.
 const makerPacks=[
@@ -303,6 +323,24 @@ function clarifyPrintedName(label){
  if(/^paprika r[oa]t$/i.test(text))return 'Red bell pepper';
  // https://www.rewe.de/shop/p/rewe-bio-nuss-nougat-creme-400g/1004052
  if(/^(?:nuss|muss) (?:nuss|muss) [nm]ougat creme$/i.test(text))return 'Nut nougat spread';
+ if(/^f frais natu u bio$/i.test(text))return 'Plain organic fromage blanc';
+ const folded=text.normalize('NFD').replace(/\p{M}/gu,'');
+ if(/^confiture cassis u bi[o0]$/i.test(folded))return 'Organic blackcurrant jam';
+ if(/^pdt micro [o0]n$/i.test(folded))return 'Microwave potatoes';
+ if(/^(?:chx|choux) de bruxelles?$/i.test(folded))return 'Brussels sprouts';
+ if(/^mini botte aspe(?:rges?|[il]\s+\p{Script=Han})$/iu.test(folded))return 'Mini bunch of asparagus';
+ if(/^tomate\s*allongee$/i.test(folded))return 'Long tomato';
+ if(/^tartelet(?:tes?)? choco(?:lat)? noisettes?(?:\s+[uj])?$/i.test(folded))return 'Chocolate hazelnut tartlets';
+ if(/^poud(?:re)? cacaotee nesqu[i1]k bte$/i.test(folded))return 'Chocolate drink powder';
+ if(/^soupe li[qg]uide liebig potiron$/i.test(folded))return 'Pumpkin soup';
+ if(/^bonduelle peperoni grig(?:liati|l)?$/i.test(folded))return 'Grilled peppers';
+ if(/^piselli e carotine(?:\s+[lt]\s+a)?$/i.test(folded))return 'Peas and baby carrots';
+ if(/^pane affettato caserecci[o0]$/i.test(folded))return 'Sliced country bread';
+ if(/^bananen lose(?: [nm]t)?$/i.test(folded))return 'Loose bananas';
+ if(/^wei(?:ss|ß)kraut\/kohl lose(?: [g6]qb)?$/i.test(folded))return 'Loose white cabbage';
+ if(/^langnese hon[i1l]g$/i.test(folded))return 'Honey';
+ // https://www.wholefoodsmarket.com/grocery/product/365-by-whole-foods-market-365-by-whole-foods-market-organic-no-sugar-added-ketchup-16-6-oz-pack-of-2-b0df98jhl9
+ if(/^365wfm [o0]g no sgr ketchup$/i.test(folded))return 'Organic ketchup, no added sugar';
  return '';
 }
 // Translate recognizable supermarket vocabulary only when the headings
@@ -552,7 +590,8 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   const milk=/^81162002178(?:4)?$/.test(String(row.itemNumber||''))&&
    /^(?:f[aer]{1,2}lf|fairlife)\s+milk\s+2%$/i.test(receiptName)?
    {name:'2% Milk',section:'kitchen',source:'https://www.foodbasics.ca/aisles/dairy-eggs/milk-cream-butter/2-whole-milk/2-lactose-free-milk/p/811620021784'}:null;
-  const verified=catalog&&(!clear||clear===catalog.section)?catalog:plantBasedSeasoning||tomato||milk,merchantName=merchantProduct(receiptName,colesLogo,merchant,row);
+  const dairy=verifiedDairy(row,receiptName);
+  const verified=catalog&&(!clear||clear===catalog.section)?catalog:plantBasedSeasoning||tomato||milk||dairy,merchantName=merchantProduct(receiptName,colesLogo,merchant,row);
   // A short produce abbreviation can lose a single stroke. Require both
   // the full miniature-produce prefix and a printed food department.
   const produce=row.department==='kitchen'&&/^FM MINI C[JV]C$/i.test(receiptName)&&
@@ -570,7 +609,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   const buckwheatGalette=/\b\d*galet\w*\b.*\bsarrasin\b/i.test(receiptName);
   const foldedName=receiptName.normalize('NFD').replace(/\p{M}/gu,'');
   const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||(frenchExcluded.test(receiptName)||row.packUnit==='cl'&&frenchExcluded.test(row.packSize+'CL '+receiptName))||frenchNonveg.test(receiptName)||germanMeat.test(receiptName)||dutchWine.test(receiptName))&&!plantBasedSeasoning||nonVegetarianTypes.test(receiptName)||excludedEggs.test(receiptName)||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName)||/\bsalam[lt]\b/i.test(receiptName);
-  const rennetReview=(uncertainRennet.test(foldedName.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O'))||dutchRennetReview.test(receiptName)||/\bsir(?:a|evi)?\s+(?:list|tvrdi|ribani)|\b(?:tvrdi|ribani)\s+sir\b/i.test(receiptName))&&!/\b(?:paneer|vegan|plant.based|vegetarian|microbial\s+rennet)\b/i.test(receiptName);
+  const rennetReview=verified?.animalRennet!==false&&(uncertainRennet.test(foldedName.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O'))||dutchRennetReview.test(receiptName)||/\bsir(?:a|evi)?\s+(?:list|tvrdi|ribani)|\b(?:tvrdi|ribani)\s+sir\b/i.test(receiptName))&&!/\b(?:paneer|vegan|plant.based|vegetarian|microbial\s+rennet)\b/i.test(receiptName);
   const dessertReview=/\bmousse\b/i.test(receiptName)&&!/\b(?:vegan|plant.based|vegetarian)\b/i.test(receiptName);
   // This style often contains ham. Preserve the label for review unless
   // the receipt explicitly identifies a vegetarian alternative.
