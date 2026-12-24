@@ -74,3 +74,18 @@ test('a parsed centilitre size preserves the original label and the alcohol excl
  const [row]=identifyReceiptItems(pantryReceipt('33CL LA FLAQUE IPA 3.49'));
  assert.deepEqual([row.receiptName,row.qty,row.unit,row.excludedFromPantry],['33CL LA FLAQUE IPA',330,'ml',true]);
 });
+test('product word rereads preserve every other printed token and numeric field',async()=>{
+ const label='FR0ZEN CARROTS 750G 3.29';
+ const repaired='FROZEN CARROTS 750G 3.29';
+ const good=record(label,'750G');
+ await readProductText(image,good,keep,reread(repaired,2));
+ assert.equal(good.texts[0],repaired);
+ for(const [candidate,n] of [[repaired,1],['FROZEN CARROTS 750G 3.89',4],['FROZEN CARROTS 350G 3.29',4]]){
+  const item=record(label,'750G');
+  await readProductText(image,item,keep,reread(candidate,n));
+  assert.equal(item.texts[0],label);
+ }
+ const code=record('FR0ZEN 750G','3.29');
+ await readProductText(image,code,keep,()=>assert.fail('an isolated code is not a product'));
+ assert.equal(code.texts[0],'FR0ZEN 750G');
+});

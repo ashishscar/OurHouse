@@ -1005,6 +1005,21 @@ test('Dutch till columns keep counts, item totals, discount and deposit separate
  assert.equal(auditReceipt(text.replace('Aant Omschrijving Prijs Bedrag','OTHER MARKET')).productCount,undefined);
 });
 
+test('a split Dutch description heading keeps the original amounts and their columns',()=>{
+ const text=[
+  'Aant. Omschr1jv ing Prijs Bedrag',
+  '2 COURGETTE O.72 1.44 1',
+  '1 APPELS 2.10 2.10 1',
+  'KORTING APPELS -0,20 1',
+  '3 Totaal 3.34'
+ ].join('\n');
+ assert.deepEqual(parseReceipt(text).map(row=>[row.name,row.amount,row.packCount]),[
+  ['COURGETTE','1.44',2],['APPELS','2.10',1]
+ ]);
+ assert.equal(auditReceipt(text).netSum,'3.34');
+ assert.equal(auditReceipt(text.replace('Prijs Bedrag','Bedrag')).productCount,undefined);
+});
+
 test('an OCR-damaged counted total must agree with the following printed total',()=>{
  const receipt=['ROT KOHL 2.70','BIO REIS 3.20','SUMNE [2] 5.90','SUMME 5.90'].join('\n');
  const rows=parseReceipt(receipt);

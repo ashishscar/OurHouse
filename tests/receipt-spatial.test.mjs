@@ -200,7 +200,7 @@ test('digital selfscan boundaries cannot steal product prices across columns',()
 
 test('tilted Dutch table gives the product its gross amount before the stamp notice',()=>{
  const cells=[
-  ['Aant Omschrijving',10,0,120],['Prijs',200,0,40],['Bedrag',290,0,50],
+  ['Aant Omschrijv ing',10,0,120],['Prijs',200,0,40],['Bedrag',290,0,50],
   ['2 COURGETTE',10,24,100],['0,72',200,24,40],['1,44 1',290,24,50],
   ['KORTING COURGETTE',10,48,125],['-0,06 1',290,48,50],
   ['SLAGROOM',10,72,100],['1,34',200,72,40],['1,34',290,72,50],

@@ -2,6 +2,7 @@
 // Keep the recognized glyph verbatim. French tills often put a VAT code after
 // an euro sign that OCR can read as (, c, t, 4 or 6. The parser may repair
 // that glyph later, with independent receipt evidence.
+import {isDutchDescriptionHeading} from './metadata.mjs';
 const pricePattern=/^\s*(?:W\s+)?\*?\s*(?:[-−]\s*)?\$?\s*\d+[.,]\d{2}(?:\s*[-−])?\s*(?:(?:[€(ct46]\s*)?1[13]|[€(ct46]|[A-Z*]{0,3}|TX[1I\]])\s*$/i;
 const ratePattern=/(\d+(?:[.,]\d{1,3})?)\s*(?:kg|lbs?|g|ml|l|each|pcs?)?\s*@\s*\$?\s*(\d+[.,]\d{2})(?:\s*(?:per\s*(?:1\s*)?(?:kg|lbs?|g|ml|l)|\/(?:kg|lbs?|g|ml|l)|ea\.?))?\s*$/i;
 const priorRatePattern=/(\d+(?:[.,]\d{1,3})?)\s*(?:kg|lbs?|g|ml|l|each|pcs?)?\s*@\s*\$?\s*(\d+[.,]\d{2})\s*$/i;
@@ -154,7 +155,7 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  const across=box=>box.x+(baseline||0)*box.y;
  const unitHeading=boxes.find(box=>/^prijs$/i.test(box.text.trim()));
  const totalHeading=boxes.find(box=>/^bedrag$/i.test(box.text.trim()));
- const descriptionHeading=boxes.find(box=>/^aant\.?\s+omschr[i1]jving$/i.test(box.text.trim()));
+ const descriptionHeading=boxes.find(box=>isDutchDescriptionHeading(box.text));
  const dutchTable=descriptionHeading&&unitHeading&&totalHeading&&
   across(descriptionHeading)<across(unitHeading)&&across(unitHeading)<across(totalHeading)&&
   [unitHeading,totalHeading].every(box=>Math.abs(projected(box,descriptionHeading.x)-descriptionHeading.y)<descriptionHeading.h);

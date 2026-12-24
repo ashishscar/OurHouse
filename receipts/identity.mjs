@@ -1,5 +1,6 @@
 // Suggestions never replace source evidence, quantities or prices. Unknown
 // identities keep the printed label; a section remains editable before import.
+import {isDutchReceiptHeading} from './metadata.mjs';
 const aliases={homo:'homogenized',whol:'whole',wht:'white',sourcrm:'sour cream',bodywash:'body wash',evoo:'extra virgin olive oil',veg:'vegetable',veggie:'vegetable',vegoil:'vegetable oil',tomatos:'tomato',cocacola:'cola',choc:'chocolate',sgrredu:'sugar reduced',slt:'salt',sdls:'seedless',pul:'pulp',org:'organic',blk:'black',chilli:'chili',chillies:'chili',chilis:'chili',cashews:'cashew',tomatoes:'tomato',bananas:'banana',apples:'apple',peppers:'pepper',olives:'olive',flaxseed:'flax seed',chhas:'chaas',chat:'chaat',seffrong:'saffron',corriender:'coriander',kcp:'ketchup',fr:'french',chs:'cheese',rch:'ranch',ssme:'sesame',bn:'bun',swt:'sweet',niblets:'niblets',wtr:'water',tiss:'tissue',jmbo:'jumbo',reusebag:'reuse bag',mnstr:'monster','0nions':'onions','0range':'orange'};
 Object.assign(aliases,{artchk:'artichoke',kmbch:'kombucha',hbscus:'hibiscus',gngr:'ginger',lmn:'lemon'});
 // Public retailer records are an optional, exact-SKU fallback for opaque till
@@ -518,7 +519,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
  const colesLogo=lines.slice(0,5).some(line=>/^Coles$/i.test(line.trim()));
  const merchant=/\b(?:grocer(?:y|ies)|market|mart|supermarket|store|wholesale|foodmart)\b/i.test(header)&&!/\d+[.,]\d{2}\s*(?:[A-Z*]{0,2})?\s*$/i.test(header)?labelKey(header).split(' '):[];
  const italianColumns=/DESCRIZI(?:ONE|OME)/i.test(receiptText)&&/IVA\s+PREZZ[O0]/i.test(receiptText);
- const dutchColumns=lines.some(l=>/^aant\.?\s+omschr[i1]jving\s+prijs\s+bedrag\s*$/i.test(l));
+ const dutchColumns=lines.some(isDutchReceiptHeading);
  const reconciled=reconcileRepeatedLabels(rows),variants=variantNames(reconciled);
  const identified=repeatedNames(reconciled.map(row=>{
   const receiptName=row.receiptName||row.name,physical=String(row.raw||'').split('\n').map(s=>s.trim()),matches=annotations.filter(a=>physical.includes(a.source));

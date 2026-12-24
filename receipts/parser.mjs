@@ -1,5 +1,5 @@
 // Structured receipt drafts: never use a monetary amount as stock quantity.
-import {printedReceiptCount} from './metadata.mjs';
+import {isDutchReceiptHeading,printedReceiptCount} from './metadata.mjs';
 const currency=String.raw`(?:C\$|CA\$|US\$|\$|₹|£|€|Rs\.?)`;
 const decimal=String.raw`(?:\d{1,3}(?:[ ,]\d{3})+|\d+)\s*[.,]\s*\d{2}`;
 const priceEnd=new RegExp(String.raw`(?:^|\s|\.{2,})(?:\*\s*)?(${currency}\s*)?(?:\*\s*)?(${decimal}|\d+\s*${currency})\.?(?:\s*(?:CAD|USD|INR|GBP|EUR|€|£|₹))?\s*(?:[A-Z*×]{1,4}[\d\[\]]{0,2}|\d{1,2}|[\u3400-\u9fff])?$`,'i');
@@ -376,7 +376,7 @@ export function parseReceiptFields({label,amount:price,quantityLine=''}){
 // Require the column headings before treating adjacent amounts as a table.
 function readDutchTill(source){
  const lines=source.split(/\r?\n/).map(line=>line.trim());
- const header=lines.findIndex(line=>/^aant\.?\s+omschr[i1]jving\s+prijs\s+bedrag$/i.test(line));
+ const header=lines.findIndex(isDutchReceiptHeading);
  if(header<0)return null;
  const rows=[],footer={};
  let discounts=0,charges=0;
