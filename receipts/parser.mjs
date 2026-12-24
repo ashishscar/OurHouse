@@ -1,21 +1,22 @@
 // Structured receipt drafts: never use a monetary amount as stock quantity.
-import {printedReceiptCount} from './metadata.mjs';
+import {isDutchReceiptHeading,printedReceiptCount} from './metadata.mjs';
 const currency=String.raw`(?:C\$|CA\$|US\$|\$|₹|£|€|Rs\.?)`;
 const decimal=String.raw`(?:\d{1,3}(?:[ ,]\d{3})+|\d+)\s*[.,]\s*\d{2}`;
 const priceEnd=new RegExp(String.raw`(?:^|\s|\.{2,})(?:\*\s*)?(${currency}\s*)?(?:\*\s*)?(${decimal}|\d+\s*${currency})\.?(?:\s*(?:CAD|USD|INR|GBP|EUR|€|£|₹))?\s*(?:[A-Z*×]{1,4}[\d\[\]]{0,2}|\d{1,2}|[\u3400-\u9fff])?$`,'i');
 const bareCurrencyEnd=new RegExp(String.raw`(?:^|\s)(${currency})\s*(\d+)(?:\s*[A-Z*]{1,3})?$`,'i');
 const noise=/^(?:(?:(?:sub[\s-]*|grand\s*|sous[\s-]*)?total|totale(?:\s+complessivo)?|tot\.?\s*rounded|tax(?:es)?|hst|gst|pst|qst|vat|iva|di\s+cui\s+iva|cash|change|visa|mastercard|amex|debit|credit|card|balance|thank|receipt|store|tel(?:ephone)?|phone|invoice|qty|quantity|item(?:s)?|amount|discount|savings|coupon|member(?:ship)?|points|in[-\s]*st[ou]re\s+offers|date|time|payment|pagamento|importo\s+pagato|tender|auth|terminal|transaction|register|cashier|rounding|refund|return|number\s+of\s+(?:products|items)|bob\s+count|special\s+sale|regular\s+price|reg(?=\s+[$₹£€])|posten|summe|ec[\s-]*cash|betrag|mwst)\b|you(?:r)?\s+(?:saved|discount|price\s+matched)\b|points\s+earned\b|\d{1,2}(?:\.\d+)?%\s*(?:hst|gst|pst|qst|vat|iva)\b|\d{2}-[A-Z]|www\.|https?:)/i;
-const unitMap={g:'g',gm:'g',gms:'g',gram:'g',grams:'g',kg:'kg',kgs:'kg',ml:'ml',l:'L',litre:'L',liter:'L',litres:'L',liters:'L',pc:'pcs',pcs:'pcs',ea:'pcs',each:'pcs',pk:'packet',pack:'packet',packs:'packet',packet:'packet',packets:'packet',bunch:'bunch',lb:'kg',lbs:'kg',oz:'g'};
-const unitPattern=String.raw`kg|kgs|gms|gm|grams?|ml|litres?|liters?|pcs?|each|ea|packets?|packs?|pk|bunch|lbs?|oz|g|l`;
+const unitMap={g:'g',gm:'g',gms:'g',gram:'g',grams:'g',kg:'kg',kgs:'kg',cl:'ml',ml:'ml',l:'L',litre:'L',liter:'L',litres:'L',liters:'L',pc:'pcs',pcs:'pcs',kom:'pcs',ea:'pcs',each:'pcs',pk:'packet',pack:'packet',packs:'packet',packet:'packet',packets:'packet',bunch:'bunch',lb:'kg',lbs:'kg',oz:'g'};
+const unitPattern=String.raw`kg|kgs|gms|gm|grams?|cl|ml|litres?|liters?|pcs?|kom|each|ea|packets?|packs?|pk|bunch|lbs?|oz|g|l`;
 const measurement=new RegExp(String.raw`\b(\d+(?:[.,]\d{1,3})?)\s*(${unitPattern})\b`,'i');
 // Compact tills can print a package size against the last word (e.g. Butter250g).
-// Require a terminal mass or volume unit so an embedded SKU is not a quantity.
-const gluedMeasurement=/(?<=\p{L})(\d{1,4}(?:[.,]\d{1,3})?)\s*(kg|g|ml|l)$/iu;
+// Require a terminal size, allowing only a separate VKE sales unit suffix.
+// A damaged V can also be read as U. Preserve other embedded model numbers.
+const gluedMeasurement=/(?<=\p{L})(\d{1,4}(?:[.,]\d{1,3})?)\s*(kg|g|cl|ml|l)(?=$|\s+[VU]KE$)/iu;
 const ratePattern=new RegExp(String.raw`^\s*(\d+(?:[.,]\d{1,3})?)\s*(${unitPattern})?\s*[@x×]\s*(?:1\s*/\s*)?(?:${currency})?\s*(\d*\s*[.,]\s*\d{2})(?:\s*€)?(?:\s*(?:(?:per|/)\s*(?:1\s*)?(?:${unitPattern})|ea\.?|each))?(?:\s+(?:H?MRJ|W|EUR|€|E?UF|E?UR|[≥:]UR|CUF))?\s*$`,'i');
 const bareDiscount=new RegExp(String.raw`^\s*(?:-\s*(?:${currency})?\s*\d+[.,]\d{2}|(?:${currency})?\s*\d+[.,]\d{2}\s*-)(?:\s*[A-Z*]{1,3})?\s*$`,'i');
 const num=s=>Number(String(s).replace(/\s/g,'').replace(',','.'));
 const rounded=n=>Math.round(n*1e6)/1e6;
-function measured(q,u){u=u.toLowerCase();return {qty:rounded(q*(u==='lb'||u==='lbs'?0.45359237:u==='oz'?28.349523125:1)),unit:unitMap[u]||'pcs'};}
+function measured(q,u){u=u.toLowerCase();return {qty:rounded(q*(u==='lb'||u==='lbs'?0.45359237:u==='oz'?28.349523125:u==='cl'?10:1)),unit:unitMap[u]||'pcs'};}
 function amount(value){const s=value.replace(/[^\d.,]/g,'');const i=Math.max(s.lastIndexOf('.'),s.lastIndexOf(','));return i<0?s+'.00':s.slice(0,i).replace(/[.,]/g,'')+'.'+s.slice(i+1);}
 function splitPrice(line){const m=line.match(priceEnd)||line.match(bareCurrencyEnd);if(!m)return null;return {body:line.slice(0,m.index).trim(),amount:amount(m[2])};}
 function damagedTotalHeading(line){
@@ -39,12 +40,14 @@ function frenchTableProduct(line){
  // Article / unit-price / quantity / line-total / tax-code tills put several
  // numbers on one physical row. The rightmost observed amount is the purchase
  // price. A damaged leading 1 in that amount remains flagged for review.
- const clean=line.replace(/\s+A\s*T\s*$/i,'').replace(/\s+AT\s*$/i,'').trim();
+ const clean=line.replace(/\s+[A4]\s*T\s*$/i,'').trim();
  const match=clean.match(/^(.+\p{L}.*?)\s+([TIl]?\d+[.,]\d{2})$/u);
  if(!match)return null;
  const glyph=/^[TIl]/.test(match[2]);
  const price=amount(glyph?'1'+match[2].slice(1):match[2]);
  let label=match[1],count=1;
+ // The quantity cell can be detached even if both prices are intact.
+ label=label.replace(/\s+\d+[.,]\d{2}$/,'');
  const columns=label.match(/^(.+\p{L}.*?)\s+(\d+[.,]\d{2}|\d{3})\s+(\d{1,3})>?$/u);
  if(columns){label=columns[1];const candidate=Number(columns[3]),unit=columns[2].includes(',')||columns[2].includes('.')?num(columns[2]):Number(columns[2])/100;
   if(candidate>1&&Math.abs(candidate*unit-Number(price))<.005)count=candidate;
@@ -59,8 +62,10 @@ function repairReconciledRateGlyph(line,knownTotal=null){
  if(zero&&knownTotal&&Number(zero[2])*Math.round(num('0'+zero[3])*100)===Math.round(num(knownTotal)*100))return zero[1]+'0'+zero[3]+line.slice(zero[0].length);
  // OCR can read a currency glyph as "s". Correct only a rate whose separate
  // line total proves the intended quantity and unit price in exact cents.
- const match=line.match(/^(\s*(\d{1,3})\s*[@x×]\s*)s(\d+[.,]\d{2})(?=\s|$)/i);
+ const match=line.match(/^(\s*(\d{1,3})\s*[@x×]\s*)(?:s|\$[a-z])(\d+[.,]\d{2})(?=\s|$)/i);
  if(!match)return line;
+ // A lone rate does not provide independent evidence for its own repair.
+ if(knownTotal==null&&!line.slice(match[0].length).trim())return line;
  const total=knownTotal??splitPrice(line)?.amount;
  if(!total||Number(match[2])*Math.round(num(match[3])*100)!==Math.round(num(total)*100))return line;
  return match[1]+'$'+match[3]+line.slice(match[0].length);
@@ -79,7 +84,7 @@ function reconciledWeighedRate(readRate,weight,lineTotal){
  }
  return candidates.size===1?(Array.from(candidates)[0]/100).toFixed(2):null;
 }
-function printedDepartment(line){
+export function printedDepartment(line){
  line=line.replace(/^[\s>»]+/,'').trim().replace(/\s*\(\d{1,4}\s+produits?\)\s*$/i,'');
  const direct=line.match(/^(GROCERY|DAIRY|FROZEN|PRODUCE|BAKERY|DELI|HOME|HOUSEHOLD|PERSONAL\s+CARE|CLEANING)(?:\s+\$?0[.,]00)?\s*$/i);
  if(direct)return /^(?:HOME|HOUSEHOLD|PERSONAL\s+CARE|CLEANING)$/i.test(direct[1])?'household':'kitchen';
@@ -116,13 +121,35 @@ function printedDepartment(line){
  const family=['GROCERY','DAIRY','FROZEN','PRODUCE','BAKERY','HOME','HOUSEHOLD','CLEANING','MEATS','LIQUOR'].find(word=>label===word||word.length>=6&&oneEdit(label,word));
  return family?['MEATS','LIQUOR'].includes(family)?'exclude':['HOME','HOUSEHOLD','CLEANING'].includes(family)?'household':'kitchen':'';
 }
+function repairOrderColumns(lines,rawEvidence){
+ if(!lines.some(line=>/\bprix unitaire TTC\b.*\btotal TTC\b/i.test(line)))return;
+ // Adjacent quantity and total columns can appear in either order before
+ // the product. Drop the repeated price on a department, never a purchase.
+ for(let i=0;i<lines.length;i++){
+  const priced=splitPrice(lines[i]);
+  if(!priced)continue;
+  if(/\(\d+ produits?\)$/i.test(priced.body)&&printedDepartment(priced.body)){
+   lines[i]=priced.body;
+   continue;
+  }
+  if(i<2||!validName(quantity(priced.body).name,true))continue;
+  const after=/^[1-9]\d{0,2}$/.test(lines[i-1])&&/^\d+[.,]\d{2}$/.test(lines[i+1]||'');
+  const start=after?i-1:i-2;
+  const cells=after?[lines[i-1],lines[i+1]]:lines.slice(i-2,i);
+  const count=cells.find(v=>/^[1-9]\d{0,2}$/.test(v)),total=cells.find(v=>/^\d+[.,]\d{2}$/.test(v));
+  if(!count||!total||Number(count)<2||Number(count)*Math.round(num(priced.amount)*100)!==Math.round(num(total)*100))continue;
+  const original=rawEvidence.slice(start,start+3).join('\n');
+  lines[start]=priced.body+' '+total;rawEvidence[start]=original;
+  lines[start+1]=count+' @ '+priced.amount;lines[start+2]='';
+ }
+}
 function repairFrenchSeparatedAmounts(lines,rawEvidence){
  // Thermal OCR sometimes separates cents from euros. Never infer the decimal
  // from its shape alone: a nearby printed count/rate or weighed rate must
  // independently reconcile the proposed amount to within one cent.
  for(let i=0;i<lines.length;i++){
   const line=lines[i];
-  const spaced=line.match(/^(.+?)\s+(\d{1,3})\s+(\d{2})\s*(?:€|[c6])?\s+(1[13])$/i);
+  const spaced=line.match(/^(.+?)\s+(\d{1,3})\s+(\d{2})\s*(?:[€c6(]\s*(1[13])?|(1[13]))$/i);
   const joined=!spaced&&line.match(/^(.+?)\s+(\d{1,2})(\d{2})\s*[c€]\s+(1[13])$/i);
   const match=spaced||joined;
   if(!match)continue;
@@ -135,14 +162,42 @@ function repairFrenchSeparatedAmounts(lines,rawEvidence){
    if(counted&&Math.abs(num(counted[1])*num(counted[2])-candidate)<.015||weighed&&Math.abs(num(weighed[1])*num(weighed[2])-candidate)<.015){proved=true;break;}
    if(splitPrice(next))break;
   }
-  if(!proved)continue;
+  if(!proved){
+   // A department subtotal with a lost decimal must never become a
+   // product priced at the detached cents alone.
+   if(printedDepartment(match[1]))lines[i]=match[1];
+   continue;
+  }
+  const taxCode=match[4]||match[5]||'';
+  const corrected=(candidate.toFixed(2)+' € '+taxCode).trim();
   const heading=match[1].trim(),next=lines[i+1]||'';
   const samePrefix=next.toUpperCase().startsWith(heading.toUpperCase()+' ');
   if((printedDepartment(heading)||samePrefix)&&next&&!splitPrice(next)&&!printedDepartment(next)&&validName(quantity(next).name)){
    lines[i]=heading;
-   lines[i+1]=next+' '+candidate.toFixed(2)+' € '+match[4];
+   lines[i+1]=next+' '+corrected;
    rawEvidence[i+1]=next+'\n'+line;
-  }else lines[i]=heading+' '+candidate.toFixed(2)+' € '+match[4];
+  }else lines[i]=heading+' '+corrected;
+ }
+}
+// If two adjacent weighed labels have identical rates and totals, OCR can
+// put the second line amount at the end of the first scale reading. Restore
+// it only when both readings reconcile and both descriptions were observed.
+function repairWeighedColumns(lines,rawEvidence){
+ const key=s=>s.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().trim();
+ const manual=/^p[ae]s\S{1,3}\s+[mn]anuelle$/i;
+ for(let i=2;i+4<lines.length;i++){
+  const rate=lines[i].match(/^(\d+[.,]\d{1,3})\s*k[g9]\s*[x×]\s*(\d+[.,]\d{2})\s*[(€]\/kg\s+\S{0,3}?(\d+[.,]\d{2})\s*€$/i);
+  if(!rate||!manual.test(lines[i-1]))continue;
+  const previous=splitPrice(lines[i-2]),j=i+(/^1[13]$/.test(lines[i+1])?2:1);
+  if(!previous||!lines[j+2]||key(previous.body)!==key(lines[j])||!manual.test(lines[j+1]))continue;
+  const next=lines[j+2].match(/^(\d+[.,]\d{1,3})\s*kg\s*[x×]\s*(\d+[.,]\d{2})\s*(?:€|EUR)\/kg$/i);
+  if(!next||num(next[1])!==num(rate[1])||num(next[2])!==num(rate[2]))continue;
+  // A scale may round the printed grams separately from its line total.
+  const tolerance=.005+num(rate[2])*.0005;
+  if(num(previous.amount)!==num(rate[3])||Math.abs(num(rate[1])*num(rate[2])-num(rate[3]))>Math.min(.015,tolerance))continue;
+  lines[i]=rate[1]+' kg X '+rate[2]+' €/kg';
+  lines[j]+=' '+rate[3]+' €';
+  rawEvidence[j]+='\n'+rawEvidence[i];
  }
 }
 // Three consecutive weighed purchases can share a label. Accept a detached
@@ -300,7 +355,7 @@ function quantity(body){
 function validName(name,explicitPrice=false){const letters=name.replace(/(?<=\p{L})0(?=\p{L})/gu,'O');return name.length>=2&&name.length<=80&&/\p{L}{2}/u.test(letters)&&!/^(.)\1{5,}/u.test(name)&&!noise.test(name)&&!/(?:instant\s+savings|coupon|discount)\b/i.test(name)&&!/(?:[$₹£€]|\bRs\.?\s*\d)/i.test(name)&&(explicitPrice||!/\d+[.,]\d{2}(?:\s|$)/.test(name));}
 function applyRate(row,rate){
  const count=num(rate[1]),u=rate[2]?.toLowerCase();
- if(u){Object.assign(row,measured(count,u));row.packCount=['ea','pcs','pc','each'].includes(u)?count:1;row.quantityDetail=rate[1]+' '+u;}
+ if(u){Object.assign(row,measured(count,u));row.packCount=['ea','pcs','pc','each','kom'].includes(u)?count:1;row.quantityDetail=rate[1]+' '+u;}
  else {row.packCount=count;if(row.packSize){if(row.unit==='packet'&&row.packUnit==='pcs'){row.qty=count;row.quantityDetail=count+' packs × '+row.packSize+' pieces';}else{Object.assign(row,measured(row.packSize*count,row.packUnit));row.quantityDetail=count+' packs × '+row.packSize+' '+row.packUnit;}}else{row.qty=count;row.unit='pcs';row.quantityDetail=count+' items';}}
  row.quantityKnown=true;row.unitPrice=amount(rate[3]);row.rateQuantity=count;return row;
 }
@@ -321,7 +376,7 @@ export function parseReceiptFields({label,amount:price,quantityLine=''}){
 // Require the column headings before treating adjacent amounts as a table.
 function readDutchTill(source){
  const lines=source.split(/\r?\n/).map(line=>line.trim());
- const header=lines.findIndex(line=>/^aant\.?\s+omschr[i1]jving\s+prijs\s+bedrag$/i.test(line));
+ const header=lines.findIndex(isDutchReceiptHeading);
  if(header<0)return null;
  const rows=[],footer={};
  let discounts=0,charges=0;
@@ -335,7 +390,7 @@ function readDutchTill(source){
    footer.total=amount(total[2]);
    break;
   }
-  if(/^(?:pinbetaling|\d+\s+zegels\s+vivo|jouw\s+voordeel)\b/i.test(line))continue;
+  if(/^(?:pinbetaling|kaartbetaling|betaald|(?:\d+|[sS])\s+zegels\s+vivo|jouw\s+voordeel)\b/i.test(line))continue;
   const discount=line.match(/^korting\b.+?\s+[-−]\s*(\d+[.,]\d{2})(?:\s+[1-3])?$/i);
   if(discount){discounts+=money(discount[1]);continue;}
   if(/^(?:\d+\s+)?statiegeld\b/i.test(line)){
@@ -350,7 +405,11 @@ function readDutchTill(source){
   if(!Number.isFinite(unitPrice)||!Number.isFinite(lineTotal))continue;
   const row={...quantity(label),amount:lineTotal.toFixed(2),raw:line};
   if(!validName(row.name,true)||/^korting\b/i.test(row.name))continue;
-  const count=printedCount?Number(printedCount):unitPrice===lineTotal?1:null;
+  const cents=Math.round(unitPrice*100),ratio=Math.round(lineTotal*100)/cents;
+  // A detached count can still be read from the labelled columns. Never
+  // override a printed count or infer one from a fractional ratio.
+  const inferred=!printedCount&&Number.isInteger(ratio)&&ratio>1&&ratio<=100;
+  const count=printedCount?Number(printedCount):inferred?ratio:unitPrice===lineTotal?1:null;
   if(!count||Math.round(count*unitPrice*100)!==Math.round(lineTotal*100)){
    row.packCount=count||1;
    if(count>1)applyRate(row,[null,String(count),undefined,unitPrice.toFixed(2)]);
@@ -358,6 +417,7 @@ function readDutchTill(source){
    row.warning='The quantity and unit price could not be confirmed. Check the photo before selecting this product.';
   }else{
    applyRate(row,[null,String(count),undefined,unitPrice.toFixed(2)]);
+   if(inferred)row.warning='Quantity calculated from the unit price and total. Check the count before selecting this product.';
    if(gross.match(/[.,]{2}/)||rate.match(/O|[.,]{2}/i)){
     row.warning='A price contains an unclear printed character. Check the photo before selecting this product.';
    }
@@ -367,7 +427,7 @@ function readDutchTill(source){
  return rows.length>=2?{rows,footer,discounts,charges}:null;
 }
 
-export function parseReceipt(text){
+export function parseReceipt(text,priceReadings){
  const source=String(text||'').slice(0,200000);
  const dutchTill=readDutchTill(source);
  if(dutchTill)return checkStockQuantities(dutchTill.rows);
@@ -378,12 +438,14 @@ export function parseReceipt(text){
  // A vision reader may omit the table heading while keeping the footer and
  // one-digit VAT codes before every purchase. Require repeated coded rows
  // and that shop's distinctive footer before treating the digits as columns.
- const frenchVatColumn=/\bTVA\s+DESCRIPTION\s+QTE\b/i.test(source)&&/\bMONTANT\s+T[IT]C\b/i.test(source)||frenchVatCodedRows>=3&&/\bTOTAL\s+ALIMENTAIRE\b/i.test(source)&&/\b\d+\s+ARTICLE\(S\)/i.test(source);
+ const frenchVatColumn=/\bTVA\s+DESCRIPTION\s+QTE\b/i.test(source)&&/\bMO[NM]TANT\s+T[IT]C\b/i.test(source)||frenchVatCodedRows>=3&&/\bTOTAL\s+ALIMENTAIRE\b/i.test(source)&&/\b\d+\s+ARTICLE\(S\)/i.test(source);
  const frenchTable=/^Article\b.*\bEUR\b/im.test(source)&&/(?:Ticket\s+de\s+vente|P[:.]?U)/i.test(source);
+ const clippedTable=!frenchTable&&(source.match(/\d+[.,]\d{2}\s+[A4]\s*T\s*$/gim)||[]).length>=3&&/\b(?:TVA|EUR\/kg)\b/i.test(source);
  // French tills often append a VAT code after the euro sign. An OCR reader
  // can turn that sign into (, c, t, 4, or 6. Repair only decimal-adjacent
  // glyphs on a receipt with independent French/euro footer evidence.
- const frenchEuro=/(?:Article\(s\)|TOTAL\s*\[\d{1,4}\]\s*Articles?\b|TOTAL\s+[AÀ]\s+PAYER|REDUCTIONS INMEDIATES|RESTE A PAYER|SOUS-TOTAL)/i.test(source)&&source.includes('€');
+ const frenchEuro=/(?:Article\(s\)|TOTAL\s*\[\d{1,4}\]\s*Articles?\b|T[OA]TAL\s+\d{1,4}\s+ARTICLES\b|TOTAL\s+[AÀ]\s+PAYER|REDUCTIONS INMEDIATES|RESTE A PAYER|SOUS-TOTAL)/i.test(source)&&source.includes('€');
+ const articleCount=/\barticles?\b/i.test(source),frenchDue=/\bMONTANT DU\b/i.test(source);
  const rawEvidence=source.split(/\r?\n/).map(x=>x.replace(/\u00a0/g,' ').trim()).filter(Boolean);
  const lines=rawEvidence.map(trimmed=>{
   let repaired=frenchEuro?trimmed.replace(/(\d+[.,]\d{2})\s*[ct(46](?=\s+(?:\d+[.,]\d{2}|1[13]\b))/gi,'$1 €').replace(/(\d+[.,]\d{2})\s*\($/,'$1 €'):trimmed;
@@ -396,10 +458,13 @@ export function parseReceipt(text){
   if(frenchEuro&&/^\d{1,3}\s*[x×]\s*\d+[.,]\d{2}\s*[ct(46]$/i.test(repaired))repaired=repaired.replace(/[ct(46]$/i,'€');
   return repairReconciledRateGlyph(repaired);
  }),rows=[];
+ repairOrderColumns(lines,rawEvidence);
  repairPriceFirstTableRows(lines,rawEvidence);
- if(frenchEuro)repairFrenchSeparatedAmounts(lines,rawEvidence);
+ if(frenchEuro){repairFrenchSeparatedAmounts(lines,rawEvidence);repairWeighedColumns(lines,rawEvidence);}
  repairInterleavedWeighedRows(lines,rawEvidence);
  repairInterleavedCountRows(lines,rawEvidence);
+ const markedPrices=lines.filter(value=>/\sH?MRJ\s+\d+[.,]\d{2}$/i.test(value)).length;
+ const damagedPrices=[];
  let pending=null,pendingDraft=null,last=null,deferredRate=null,beforeDiscount=null,orphanPrice=null,department='',frenchTableActive=false;const consumed=new Set();
  // Some tills put a count/rate immediately before the next product. Do not
  // overwrite the previous product when its printed amount cannot match it.
@@ -419,7 +484,47 @@ export function parseReceipt(text){
   let line=parsedLine;
   const originalLine=rawEvidence[lineIndex];
   if(consumed.has(lineIndex))continue;
-  if(frenchTable){
+  if(frenchEuro){
+   const labelled=splitPrice(line);
+   if(labelled&&printedDepartment(labelled.body)&&line.includes('€')&&/^1[13]$/.test(lines[lineIndex+1]||''))line=labelled.body;
+   // Ignore detached VAT codes and fix only rate symbols whose count ×
+   // unit price exactly matches the printed product amount.
+   if(/^(?:11|13)$/.test(line)&&!pending)continue;
+   // A damaged multiplier can be inferred from two printed money
+   // columns. Require a separate pending product and a one-digit count.
+   const damaged=line.match(/^[IJl]\s*[x×]\s*(\d+[.,]\d{2})\s*€\s+(\d+[.,]\d{2})$/i);
+   if(pending&&damaged){
+    const count=Math.round(num(damaged[2])*100)/Math.round(num(damaged[1])*100);
+    if(Number.isInteger(count)&&count>=1&&count<=9&&validName(quantity(pending).name)){
+     const row={...quantity(pending),raw:pending+'\n'+originalLine,amount:amount(damaged[2]),warning:'Count calculated from the unit price and total. Check it before importing.'};
+     applyRate(row,[null,String(count),null,damaged[1]]);
+     add(row);last=row;pending=null;pendingDraft=null;beforeDiscount=null;continue;
+    }
+   }
+   if(/^\d$/.test(line)&&pending&&/^[IJl]\s*[x×]\s*\d+[.,]\d{2}\s*€\s+\d+[.,]\d{2}$/i.test(lines[lineIndex+1]||''))continue;
+   const rate=line.match(/^(\d{1,3})\s*[*x×]\s*(\d+[.,]\d{2})\s*[e€](?:\s+(\d+[.,]\d{2}))?$/i);
+   if(rate&&Number(rate[1])*Math.round(num(rate[2])*100)===Math.round(num(rate[3]||last?.amount)*100)){
+    if(!rate[3]&&last&&!pending){applyRate(last,[null,rate[1],null,rate[2]]);last.raw+='\n'+originalLine;continue;}
+    if(rate[3])line=rate[1]+' @ '+rate[2]+' '+rate[3];
+   }
+  }
+  // A clipped column heading can prevent recognition of a Dutch table.
+  // A footer, loyalty offer or payment is still never a stock purchase.
+  if(/^(?:\d{1,4}\s+)?totaal\b|^(?:pinbetaling|kaartbetaling|betaald)\b/i.test(line)){
+   finishRate(undefined,false);break;
+  }
+  if(/^(?:\d+\s+zegels\b|jouw\s+voordeel\b)/i.test(line))continue;
+  if(/^(?:[aà]\s+paye[rf]|t[ao]tal\s+\d+\s+articles?|no[ma]bre\s+de\s+lignes\s+d['’]articles?)\b/i.test(line)&&rows.length){finishRate(undefined,false);break;}
+  if(rows.length&&/^[a-z]{1,3}\s+\d+[.,]\d{2}$/i.test(line)&&/^total\s+\[\d+\]\s+articles/i.test(lines[lineIndex+1]||'')&&
+     Math.round(num(splitPrice(line).amount)*100)===rows.reduce((sum,r)=>sum+Math.round(num(r.amount)*100),0))break;
+  if(!rows.length&&frenchDue&&/^\d{5}\s+[\p{L} -]+$/u.test(line))continue;
+  if(frenchTable||clippedTable){
+   if(clippedTable){
+    const tagged=/\d+[.,]\d{2}\s+[A4]\s*T\s*$/i.test(line);
+    if(tagged)frenchTableActive=true;
+    if(!tagged&&!/EUR\s*\/\s*(?:kg|g|lb)\s*$/i.test(line))continue;
+    line=line.replace(/^\d{1,3}[\u3400-\u9fff]€?\s+/u,'');
+   }
    if(/^Article\b.*\bEUR\b/i.test(line)){frenchTableActive=true;pending=null;pendingDraft=null;last=null;continue;}
    if(!frenchTableActive)continue;
    if(/^Nombre\s+de\s+lignes\s*:\s*\d{1,4}\s*$/i.test(line)){finishRate(undefined,false);break;}
@@ -444,7 +549,15 @@ export function parseReceipt(text){
   }
   // The first character before a starred label is the VAT class on this
   // layout, not part of the product. Keep originalLine in raw evidence.
-  if(frenchVatColumn)line=line.replace(/^[67]\s+(?=(?![x×@]\b)(?=.*\p{L})(?=.*\d+[.,]\d{2}\s*€\s*$))/iu,'').replace(/^[A-Z0-9]\s+(?=\*)/i,'');
+  if(frenchVatColumn)line=line.replace(/^[67]\s+(?=(?![x×@]\b)(?=.*\p{L})(?=.*\d+[.,]\d{2}\s*€\s*$))/iu,'').replace(/^[A-Z0-9]\s+(?=\*)/i,'').replace(/^\*(?=\d{3,14}\s+\p{L})/u,'');
+  if(articleCount&&/\d[.,]\d{2}\/\s+[1-9]$/.test(line))line=line.replace(/\/(?=\s+[1-9]$)/,'');
+  // On a labelled table the middle field is quantity × unit price. A
+  // garbled rate in that field must not become part of a product's name.
+  // Retain the original line, never infer stock from the damaged digits.
+  if(frenchVatColumn&&/^\*.+\p{L}/u.test(line)){
+   const broken=line.match(/\s+@\s*\d[\p{L}\d]{1,10}(?=\s+\d+[.,]\d{2}\s*€\s*$)/u);
+   if(broken&&/\p{L}/u.test(broken[0]))line=line.replace(broken[0],'');
+  }
   if(printedReceiptCount(line)&&!splitPrice(line)){finishRate(undefined,false);pending=null;pendingDraft=null;last=null;continue;}
   // A one-character VAT code can sit between a product label and its
   // priced count line. Keep the label only when the next line proves its
@@ -481,6 +594,24 @@ export function parseReceipt(text){
   }
   const nextDepartment=printedDepartment(line);
   if(nextDepartment){finishRate(undefined,false);department=nextDepartment;pending=null;pendingDraft=null;last=null;beforeDiscount=null;continue;}
+  // Some tills put a tax code between a SKU label and its currency column.
+  // Never join a damaged amount to the next SKU. Preserve every printed
+  // digit and require an independent, exact subtotal before proposing cents.
+  if(markedPrices>=3){
+   const marked=line.match(/^(\d[\d:/]{3,13}\s+.+?)\s+H?MRJ(?:\s+(\d{1,3}\s?\d{2}))?$/i);
+   const next=lines[lineIndex+1]||'';
+   const digits=marked&&(marked[2]||(/^\d{3}$/.test(next)?next:null));
+   if(digits&&/^\(?\d{3,14}\s+.+\sH?MRJ\b/i.test(lines[lineIndex+(marked[2]?1:2)]||'')){
+    const parsed=quantity(marked[1]),cents=Number(digits.replace(/\s/g,''));
+    if(validName(parsed.name)&&cents>0){
+     finishRate(undefined,false);
+     const raw=marked[2]?originalLine:originalLine+'\n'+rawEvidence[lineIndex+1];
+     if(!marked[2])consumed.add(lineIndex+1);
+     damagedPrices.push({index:rows.length,row:{...parsed,raw,amount:(cents/100).toFixed(2),...(department?{department}:{}),warning:'The decimal point was unreadable. Check the amount against the photo before selecting this product.'}});
+     pending=null;pendingDraft=null;last=null;beforeDiscount=null;continue;
+    }
+   }
+  }
   // Some bottle tills print the product, SKU/size/deposit, then a count and
   // price including the refundable deposit. Require exact printed arithmetic
   // before joining these three lines; the deposit is already in the item total.
@@ -510,11 +641,11 @@ export function parseReceipt(text){
   // A German till prints this standalone notice after a discount. It is
   // never a prefix of the next purchased product.
   if(/^preis(?:a|ä|ae)nderung$/i.test(line)){finishRate(undefined,false);pending=null;pendingDraft=null;last=null;beforeDiscount=null;continue;}
-  if(/^Pes\S{1,3}\s+[mn]anuelle$/i.test(line))continue;
+  if(/^P[ae]s\S{1,3}\s+[mn]anuelle$/i.test(line))continue;
   const weighedRate=line.match(/^(\d+[.,]{1,2}\d{1,3})\s*(kg|g|lb)\s*[@x×]\s*(\d+[.,]\d{2})(?:\s*[(6t€/]\s*\/?\s*(?:kg|g|lb))?\s*$/i);
   if(weighedRate&&last){
    const count=num(weighedRate[1].replace(/[.,]{2}/,'.')),rate=num(weighedRate[3]),total=last.amount;
-   if(Number.isFinite(count)&&Math.abs(count*rate-Number(total))<=.03){applyRate(last,[null,String(count),weighedRate[2],weighedRate[3]]);last.raw+='\n'+line;continue;}
+   if(Number.isFinite(count)&&Math.abs(count*rate-Number(total))<=.03){applyRate(last,[null,String(count),weighedRate[2],weighedRate[3]]);last.raw+='\n'+originalLine;continue;}
    const repaired=reconciledWeighedRate(weighedRate[3],count,total);
    if(repaired){applyRate(last,[null,String(count),weighedRate[2],repaired]);last.raw+='\n'+line;last.rateCorrection={read:weighedRate[3],reconciled:repaired};last.warning='The OCR unit price was reconciled with the printed weight and item amount. Check the photo before selecting it.';continue;}
    last.warning='The printed weight × unit price does not match this product amount. Enter the stock weight from the photo before selecting it.';last.unmatchedQuantity=line;continue;
@@ -693,6 +824,16 @@ export function parseReceipt(text){
   }
   if(!priced&&/^\d{1,2}(?:[.,]\d{1,2})?\s*%$/.test(line)){pending=line;pendingDraft=null;continue;}
   const q=quantity(body);
+  // A damaged word can contain digits resembling money. If an adjacent
+  // printed rate already proves both the count and the price, retain this
+  // label for review so the previous purchase is never repeated instead.
+  if(!priced&&!pending&&!validName(q.name)&&validName(q.name,true)&&/\p{L}\d+[.,]\d{2}\s+\p{L}/u.test(body)){
+   const extension=splitPrice(lines[lineIndex+1]||''),countRate=extension?.body.match(ratePattern);
+   if(countRate&&!countRate[2]&&num(countRate[1])*Math.round(num(countRate[3])*100)===Math.round(num(extension.amount)*100)){
+    const row={...q,amount:extension.amount,raw:originalLine+'\n'+rawEvidence[lineIndex+1],warning:'Check the product label. One word contains an unexpected decimal.'};
+    applyRate(row,countRate);add(row);last=row;consumed.add(lineIndex+1);continue;
+   }
+  }
   // On numbered tills the product name is followed by its barcode and amount.
   // Bind that amount to the waiting printed position only when the intervening
   // text is identifier-shaped; a second named product is never a barcode.
@@ -710,7 +851,19 @@ export function parseReceipt(text){
    const joined=rows.length>0&&heldPending&&heldPending.split('\n').length===1&&!/[＊*]/.test(heldPending)&&!pendingDraft&&validName(quantity(heldPending).name)&&validName(q.name)?quantity(heldPending+' '+body):null;
    pending=null;pendingDraft=null;
    if(joined&&validName(joined.name)){const row={...joined,amount:priced.amount,raw:heldPending+'\n'+originalLine};add(row);last=row;}
-   else if(validName(q.name)){const row={...q,amount:priced.amount,raw:originalLine};add(row);last=row;}else last=null;
+   else {
+    // A product attribute can look like a second amount. Accept it only
+    // when the preceding count and rate independently prove this total.
+    const confirmed=deferredRate&&deferredRate.line===lines[lineIndex-1]&&q.packSize>0&&
+     Math.round(num(deferredRate.rate[1])*num(deferredRate.rate[3])*100)===Math.round(num(priced.amount)*100);
+    const bottle=/\s\d[.,]\d{2}\s+\d+[.,]\d{2}\s+[AB]$/i.test(line)&&separateDeposit(lines[lineIndex+1]||'');
+    if(validName(q.name,confirmed||bottle)){
+     const row={...q,amount:priced.amount,raw:originalLine};
+     if(confirmed&&!validName(q.name))row.warning='The product label contains an extra decimal. Check the printed name and package size.';
+     if(bottle)row.warning='Check the bottle size. A unit is missing before the printed price.';
+     add(row);last=row;
+    }else last=null;
+   }
   }
   else {
    const heading=/^\d{2}\s*-\s*[A-Z]|\bBOB\s+COUNT\b|\*{4,}/i.test(line);
@@ -721,6 +874,35 @@ export function parseReceipt(text){
   if(rows.length>=500)break;
  }
  finishRate();
+ if(damagedPrices.length<=1&&rows.length<500&&(damagedPrices.length||priceReadings?.size)){
+  const missing=damagedPrices[0],audit=auditReceipt(source,rows);
+  const cents=value=>Math.round(Number(value)*100);
+  const difference=cents(audit.subtotal)-cents(audit.netSum);
+  if(audit.subtotal&&difference!==0){
+   const remainder=difference-(missing?cents(missing.row.amount):0);
+   if(!remainder&&missing)rows.splice(missing.index,0,missing.row);
+   // Use only a second digit the model actually saw on that exact row.
+   // Require one unique resolution, no competing discounts, a printed
+   // subtotal and a separate payable. Keep both readings for review.
+   else if(priceReadings?.size&&Math.abs(remainder)<=9&&Number(audit.total)>=Number(audit.subtotal)&&
+           Number(audit.charges)===0&&Number(audit.discounts)===0){
+    const choices=[];
+    for(const row of rows){
+     const alt=priceReadings.get(row.raw);
+     if(!alt||alt.read!==row.amount||row.unitPrice!==undefined||row.warning)continue;
+     const proposed=row.amount.slice(0,-1)+alt.digit;
+     if(cents(proposed)-cents(row.amount)===remainder&&Number(proposed)>0)choices.push({row,proposed});
+    }
+    if(choices.length===1){
+     const {row,proposed}=choices[0];
+     row.amountCorrection={read:row.amount,reconciled:proposed};
+     row.amount=proposed;
+     row.warning='Two readings differed in the final cent digit. The one matching the printed subtotal is shown. Check the photo before selecting this product.';
+     if(missing)rows.splice(missing.index,0,missing.row);
+    }
+   }
+  }
+ }
  return checkStockQuantities(rows);
 }
 function checkStockQuantities(rows){
@@ -730,7 +912,7 @@ function checkStockQuantities(rows){
   return {...row,...(row.measurementConflict?{quantityKnown:false,warning:'Two different package sizes were read in this product. Check the photo before selecting it.'}:{}),...(suspectPack?{quantityKnown:false,warning:'The package size may have been misread. Check the photo and enter the stock quantity before selecting this product.'}:{}),...(row.unitPrice!==undefined&&Math.abs(Number(row.amount)-row.rateQuantity*Number(row.unitPrice)-Number(row.includedDeposit||0))>.03?{warning:'The quantity × unit price does not match this product amount. Check the photo before selecting it.'}:{}),...(implausible?{qty:1,unit:'pcs',quantityKnown:false,warning:'The package size looks implausibly large. Enter the stock quantity from the photo before selecting this product.'}:{})};
  });
 }
-export function pantryReceipt(text){return parseReceipt(text).slice(0,500).map(row=>({...row,pick:false,confidence:'review'}));}
+export function pantryReceipt(text,priceReadings){return parseReceipt(text,priceReadings).slice(0,500).map(row=>({...row,pick:false,confidence:'review'}));}
 export function expenseReceipt(text){return parseReceipt(text).map(({name,amount,raw})=>({name,amount,raw}));}
 export function auditReceipt(text,items=pantryReceipt(text)){
  const source=String(text),dutchTill=readDutchTill(source);
@@ -803,7 +985,7 @@ export function auditReceipt(text,items=pantryReceipt(text)){
  // to a separately printed final total; keep the gross subtotal visible.
  const discountedLinePrices=footer.total&&footer.subtotal&&Math.abs(Number(footer.total)-netSum)<=.02&&Math.abs(Number(footer.subtotal)-netSum)>.02;
  const target=discountedLinePrices?footer.total:footer.subtotal||footer.total;
- if(target&&Math.abs(Number(target)-netSum)>.02)warnings.push('The extracted product amounts after discounts do not match the printed '+(target===footer.subtotal?'subtotal':'total')+'. Check for missing lines, discounts or tax.');
+ if(target&&Math.round(Number(target)*100)!==Math.round(netSum*100))warnings.push('The extracted product amounts after discounts do not match the printed '+(target===footer.subtotal?'subtotal':'total')+'. Check for missing lines, discounts or tax.');
  // German "Posten" counts a separately priced refundable deposit as a till
  // position. Keep the printed count, but compare it with products plus that
  // charge position so a complete basket does not trigger a false warning.

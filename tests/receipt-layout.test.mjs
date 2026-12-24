@@ -71,3 +71,52 @@ test('overlapping sections retain different printed names even when their prices
  assert.deepEqual(mergeTranscriptions([{lines:first},{lines:second}]).lines,[...first,...second]);
  assert.deepEqual(mergeTranscriptions([{lines:first},{lines:[...first,...second]}]).lines,[...first,...second]);
 });
+
+import {receiptQuarterTurn,receiptTilt,tiltedBounds} from '../receipts/tilt.mjs';
+
+test('sideways labels and prices must agree on row boundaries for a quarter turn',()=>{
+ const width=640,height=240,data=new Uint8ClampedArray(width*height*4),page={width,height,data};
+ const marks=(top,bottom,offset=0)=>{
+  for(let x=65+offset;x<580;x+=25)for(let y=top;y<bottom;y+=7){
+   for(let i=x;i<x+7;i++)for(let j=y;j<y+4;j++)data.fill(20,4*(i+j*width),4*(i+j*width)+3);
+  }
+ };
+ data.fill(250);assert.equal(receiptQuarterTurn(page),0);
+ marks(30,114);assert.equal(receiptQuarterTurn(page),0);
+ marks(170,194);assert.equal(receiptQuarterTurn(page),90);
+ data.fill(250);marks(30,54);marks(130,214);assert.equal(receiptQuarterTurn(page),-90);
+ data.fill(250);marks(30,54,12);marks(130,214);assert.equal(receiptQuarterTurn(page),0);
+ assert.equal(receiptQuarterTurn({...page,width:height,height:width}),0);
+});
+
+test('text baselines determine direction, with blank and upright previews left alone',()=>{
+ const width=400,height=580,data=new Uint8ClampedArray(width*height*4);
+ const photo={width,height,data};
+ data.fill(246);
+ assert.equal(receiptTilt(photo),0);
+ for(const degrees of [-18,0,13]){
+  data.fill(246);
+  for(let y=94;y<480;y+=18)for(let x=36;x<360;x+=9){
+   if((x+y)%13===0)continue;
+   const dy=Math.round((x-200)*Math.tan(degrees*Math.PI/180));
+   for(let j=0;j<8;j++)for(let i=0;i<4;i++){
+    const index=((y+dy+j)*width+x+i)*4;
+    data.fill(24,index,index+3);
+   }
+  }
+  assert.ok(Math.abs(receiptTilt(photo)-degrees)<=1);
+ }
+});
+
+test('rotating a padded photo retains even an isolated price near an edge',()=>{
+ const width=240,height=400,data=new Uint8ClampedArray(width*height*4).fill(242);
+ for(let y=50;y<320;y++)for(let x=55;x<170;x++)data[4*(y*width+x)]=10;
+ const p=[233,340],image={width,height,data};
+ data[4*(p[1]*width+p[0])]=0;
+ const {width:w,height:h,cx,cy}=tiltedBounds(image,15,image);
+ const angle=-Math.PI/12,x=p[0]-width/2,y=p[1]-height/2;
+ const u=x*Math.cos(angle)-y*Math.sin(angle)+cx,v=x*Math.sin(angle)+y*Math.cos(angle)+cy;
+ assert.ok(u>0&&u<w&&v>0&&v<h);
+ data[0]=0;
+ assert.deepEqual(tiltedBounds(image,15,image),tiltedBounds(image,15));
+});

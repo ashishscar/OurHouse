@@ -1,3 +1,13 @@
+export function isDutchDescriptionHeading(line){
+ const description=/^aant\.?\s+([\p{L}1\s]+)$/iu.exec(line.trim())?.[1];
+ return description?.replace(/\s/g,'').toLowerCase().replace('1','i')==='omschrijving';
+}
+
+export function isDutchReceiptHeading(line){
+ const description=/^(.*?)\s+prijs\s+bedrag\s*$/i.exec(line)?.[1];
+ return description!==undefined&&isDutchDescriptionHeading(description);
+}
+
 // Recognize a complete printed count heading. Never infer a count from stock,
 // prices, basket subsets or an incomplete line.
 function oneEdit(a,b){

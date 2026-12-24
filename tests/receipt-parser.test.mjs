@@ -3,6 +3,62 @@ import assert from 'node:assert/strict';
 import {parseReceipt,parseReceiptFields,pantryReceipt,expenseReceipt,auditReceipt} from '../receipts/parser.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 
+test('centilitre packs preserve their printed unit and import total millilitres',()=>{
+ const pack=parseReceiptFields({label:'Sparkling Water 33CL',amount:'6.00',quantityLine:'3 @ 2.00'});
+ assert.deepEqual([pack.name,pack.packCount,pack.packSize,pack.packUnit,pack.qty,pack.unit],['Sparkling Water',3,33,'cl',990,'ml']);
+ const tray=parseReceiptFields({label:'6 x 25cl Soda',amount:'9.00'});
+ assert.deepEqual([tray.qty,tray.unit],[1500,'ml']);
+ assert.equal(parseReceiptFields({label:'TEST 250CLIP',amount:'1.50'}).packSize,undefined);
+});
+test('a glued mass may be followed by a distinct sales unit code, not a model number',()=>{
+ const rows=['Beetroot300g VKE','Peas750g UKE','Test300g VKE12','Sample300g MODEL'].map(label=>parseReceiptFields({label,amount:'3.50'}));
+ assert.deepEqual(rows.map(r=>r.packSize),[300,750,undefined,undefined]);
+});
+
+test('department totals and detached table counts do not become purchases',()=>{
+ const text=['Prix unitaire TTC Total TTC','EPICERIE SALÉE (2 produits) 3.00','3.00','2','Test spaghetti 1.50','3','Test rice 2.20','6.60','Total 9.60'];
+ const rows=parseReceipt(text.join('\n'));
+ assert.deepEqual(rows.map(r=>[r.name,r.amount,r.packCount]),[['Test spaghetti','3.00',2],['Test rice','6.60',3]]);
+ assert.match(rows[1].raw,/Test rice 2\.20/);
+ assert.equal(parseReceipt('Prix unitaire TTC Total TTC\n3\nTest rice 2.20\n6.65\nTotal 6.65')[0].packCount,1);
+});
+test('a clipped tax table keeps weighted and counted rows and drops payment details',()=>{
+ const rows=parseReceipt('1\nTest rice 1,45 1,45 A T\nTest fruit 1,50 A T\n0,500 kg X 3,00 EUR/kg\nTest pasta 125 3 3,75 AT\nA payef 6,70\nTVA 1,10');
+ assert.deepEqual(rows.map(r=>[r.name,r.amount,r.qty,r.unit]),[['Test rice','1.45',1,'pcs'],['Test fruit','1.50',.5,'kg'],['Test pasta','3.75',3,'pcs']]);
+});
+test('repeated weighed items retain separate amounts with detached tax and scale readings',()=>{
+ const lines=['Test fromage 3.30 €','Pesée manuelle','0.300 K9 X 11.00 (/kg 2IS3.30 €','11','Test fromagè','Pesée manuelle','0.300 kg X 11.00 €/kg','ab 6.60','TOTAL [2] Articles'];
+ const rows=parseReceipt(lines.join('\n'));
+ assert.deepEqual(rows.map(r=>[r.amount,r.qty,r.unit]),[['3.30',.3,'kg'],['3.30',.3,'kg']]);
+ assert.ok(rows.every(r=>r.raw.includes('K9')));
+ const mismatch=parseReceipt(lines.join('\n').replace('2IS3.30','2IS3.35'));
+ assert.ok(!mismatch.some(r=>r.name==='Test fromagè'&&r.amount==='3.30'));
+});
+test('damaged multiplier requires independent prices and a separate label',()=>{
+ const rows=parseReceipt('TEST WRAP\n2\nJ X 1.20€ 3.60\nTEST SOAP\n2 X 1.20e 2.40\nTotal 5 articles 6.00€');
+ assert.deepEqual(rows.map(r=>[r.name,r.packCount,r.amount]),[['TEST WRAP',3,'3.60'],['TEST SOAP',2,'2.40']]);
+ assert.match(rows[0].warning,/Count calculated/);
+ assert.ok(!parseReceipt('TEST WRAP\nJ X 1.20€ 3.70\nTotal 5 articles 3.70€').some(r=>r.packCount===3));
+});
+test('a detached VAT cell separates an unrecognized heading from the next product',()=>{
+ const rows=parseReceipt('SAMPLE PASTA 1.00 €\nSPECIAL CATEGORY\n11\nSAMPLE RICE 2.00 €\nTOTAL [2] Articles');
+ assert.deepEqual(rows.map(r=>r.name),['SAMPLE PASTA','SAMPLE RICE']);
+});
+
+test('a damaged decimal after a tax code requires independent subtotal evidence and a review',()=>{
+ for(const damaged of ['2 35','\n235']){
+  const basket='11001 LEMON MRJ 1.00\n11002 OATS MRJ 3.00\n11003 LIME MRJ '+damaged+'\n11004 PEARS MRJ 4.00\nSUBTOTAL ';
+  const rows=parseReceipt(basket+'10.35');
+  assert.deepEqual(rows.map(r=>r.amount),['1.00','3.00','2.35','4.00']);
+  assert.match(rows[2].warning,/decimal point/);
+  assert.equal(rows[2].raw,('11003 LIME MRJ '+damaged).replace(' \n','\n'));
+  const disputed=parseReceipt(basket+'10.34');
+  assert.deepEqual(disputed.map(r=>r.name),['LEMON','OATS','PEARS']);
+  assert.equal(parseReceipt(basket).length,3);
+ }
+ assert.match(auditReceipt('Oats 3.00\nSUBTOTAL 3.02').warnings.join(' '),/do not match/);
+});
+
 test('numbered receipt positions remain in evidence but not pantry names',()=>{
  const rows=parseReceipt('1. > SPLIT CASHEWS 500G\n9.99\n2. MILK 1.5L 3.49');
  assert.deepEqual(rows.map(row=>row.name),['SPLIT CASHEWS','MILK']);
@@ -326,7 +382,9 @@ test('damaged euro rates and interposed VAT glyphs keep purchases and safe Frenc
  const lines=['EXAMPLE MARKET','>> EPICERIE','PLAIN WRAPS 370G','2','2 X 1.004 2.00 2','» LIQUIDE','CIOREBRET BRUT 75CL 1.92 5','>» EMTRETIEN','GOMME NETTOYANTE 0.79 5','» CHARCUTERIE TRAITEUR LS','6GALET SARRASIN 300G 1.89 2','> CREMERIE FROMAGE LS','EMMENTAL 200G 1.94 2','DEUFS SOL 408G 1.49 2','>> PERMANENTS','PILES SPE CR2032 1P','2 X 1.994 3.98 5','Total 9 articles 14.01 €'];
  const doc=documentFrom([{lines,native:true}],{name:'synthetic-french-ocr.jpg'},{ai:true});
  assert.deepEqual(doc.items.map(item=>[item.amount,item.packCount,item.section,Boolean(item.excludedFromPantry)]),[
-  ['2.00',2,'kitchen',false],['1.92',1,'',true],['0.79',1,'household',false],['1.89',1,'',false],['1.94',1,'',false],['1.49',1,'kitchen',false],['3.98',2,'household',false]
+  // A damaged OEUFS SOL label is still an egg purchase. Keep it on the
+  // bill and out of the vegetarian pantry, even under a dairy heading.
+  ['2.00',2,'kitchen',false],['1.92',1,'',true],['0.79',1,'household',false],['1.89',1,'',false],['1.94',1,'',false],['1.49',1,'',true],['3.98',2,'household',false]
  ]);
  assert.equal(doc.audit.netSum,'14.01');
  assert.equal(doc.audit.packCount,9);
@@ -947,6 +1005,21 @@ test('Dutch till columns keep counts, item totals, discount and deposit separate
  assert.equal(auditReceipt(text.replace('Aant Omschrijving Prijs Bedrag','OTHER MARKET')).productCount,undefined);
 });
 
+test('a split Dutch description heading keeps the original amounts and their columns',()=>{
+ const text=[
+  'Aant. Omschr1jv ing Prijs Bedrag',
+  '2 COURGETTE O.72 1.44 1',
+  '1 APPELS 2.10 2.10 1',
+  'KORTING APPELS -0,20 1',
+  '3 Totaal 3.34'
+ ].join('\n');
+ assert.deepEqual(parseReceipt(text).map(row=>[row.name,row.amount,row.packCount]),[
+  ['COURGETTE','1.44',2],['APPELS','2.10',1]
+ ]);
+ assert.equal(auditReceipt(text).netSum,'3.34');
+ assert.equal(auditReceipt(text.replace('Prijs Bedrag','Bedrag')).productCount,undefined);
+});
+
 test('an OCR-damaged counted total must agree with the following printed total',()=>{
  const receipt=['ROT KOHL 2.70','BIO REIS 3.20','SUMNE [2] 5.90','SUMME 5.90'].join('\n');
  const rows=parseReceipt(receipt);
@@ -977,4 +1050,34 @@ test('a detached produce amount requires matching unit rates and both adjacent t
  for(const text of [first+'\n'+rest.replace('3.90','3.94'),first+'\n'+rest.replace('1.250 kg','1.250 lb'),first+'\nDISCOUNT -0.10\n'+rest]){
   assert.ok(!parseReceipt(text).some(r=>r.rateCorrection?.reconciled==='3.12'));
  }
+});
+
+test('counted product evidence survives a damaged currency symbol, label and VAT code',()=>{
+ const label='2 x 1.50\nCULTURED MILK 2.58 1L ABC 3.00 B';
+ const [milk]=parseReceipt(label);
+ assert.deepEqual([milk.qty,milk.unit,milk.amount,milk.raw],[2,'L','3.00',label]);
+ assert.match(milk.warning,/decimal/);
+ assert.equal(parseReceipt(label.replace('1.50','1.20')).length,0);
+ const raw='OAT CLUSTERS\n2 @ $t2.00 4.00';
+ const [oats]=parseReceipt(raw);
+ assert.deepEqual([oats.qty,oats.amount,oats.raw],[2,'4.00',raw]);
+ assert.equal(parseReceipt(raw.replace('4.00','5.00')).length,0);
+ const line='*200G OAT CEREAL @ 2l0s9 4.80€';
+ const [cereal]=parseReceipt('TVA DESCRIPTION QTE X P.U. MONTANT TTC\n'+line);
+ assert.deepEqual([cereal.name,cereal.qty,cereal.amount,cereal.raw],['OAT CEREAL',200,'4.80',line]);
+});
+
+test('a damaged label before a verified new count never repeats the previous purchase',()=>{
+ const rows=parseReceipt('GREEN FRUIT\n2 @ $1.10 2.20\nBLUE PG1.78 CEREAL\n4 @ $1.00 4.00');
+ assert.deepEqual(rows.map(r=>[r.name,r.qty,r.amount]),[['GREEN FRUIT',2,'2.20'],['BLUE PG1.78 CEREAL',4,'4.00']]);
+ assert.match(rows[1].warning,/decimal/);
+});
+
+test('a Dutch footer or payment cannot create inventory when the header is clipped',()=>{
+ const items=parseReceipt('OATS 2.50\n3 zegels Vivo bestek 0.50\n1 Totaal 2.50\nPINBETALING 2.50');
+ assert.deepEqual(items.map(r=>r.name),['OATS']);
+ const [a,b,c]=parseReceipt('Aant Omschrijving Prijs Bedrag\nBREAD 1.10 2.20 1\nFRUIT 1.00 1.65 1\n3 BEANS 2.00 4.00 1');
+ assert.equal(a.packCount,2);assert.match(a.warning,/calculated/i);
+ assert.equal(b.quantityKnown,false);
+ assert.equal(c.packCount,3);assert.equal(c.quantityKnown,false);
 });

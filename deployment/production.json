@@ -41,6 +41,10 @@
     {
       "binding": "CARE_SERVICE",
       "service": "ourhouse-care"
+    },
+    {
+      "binding": "RECEIPT_OCR",
+      "service": "ourhouse-ocr-reader-f7a1c9c72d50"
     }
   ],
   "ai": {

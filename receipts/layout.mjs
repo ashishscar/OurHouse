@@ -105,3 +105,13 @@ export function mergeTranscriptions(pages){
  }
  return {lines:result,uncertain,conflicts};
 }
+
+// Give each overlapping area a single owner. Even a half-pixel boundary
+// belongs to the lower section. Detection still sees the full surrounding area.
+export function sectionBand(sections,index){
+ const section=sections[index],prev=sections[index-1],next=sections[index+1];
+ return [
+  prev?(prev.top+prev.height-section.top)/2:0,
+  next?(next.top+section.height-section.top)/2:section.height
+ ];
+}

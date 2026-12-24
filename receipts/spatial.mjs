@@ -2,6 +2,7 @@
 // Keep the recognized glyph verbatim. French tills often put a VAT code after
 // an euro sign that OCR can read as (, c, t, 4 or 6. The parser may repair
 // that glyph later, with independent receipt evidence.
+import {isDutchDescriptionHeading} from './metadata.mjs';
 const pricePattern=/^\s*(?:W\s+)?\*?\s*(?:[-−]\s*)?\$?\s*\d+[.,]\d{2}(?:\s*[-−])?\s*(?:(?:[€(ct46]\s*)?1[13]|[€(ct46]|[A-Z*]{0,3}|TX[1I\]])\s*$/i;
 const ratePattern=/(\d+(?:[.,]\d{1,3})?)\s*(?:kg|lbs?|g|ml|l|each|pcs?)?\s*@\s*\$?\s*(\d+[.,]\d{2})(?:\s*(?:per\s*(?:1\s*)?(?:kg|lbs?|g|ml|l)|\/(?:kg|lbs?|g|ml|l)|ea\.?))?\s*$/i;
 const priorRatePattern=/(\d+(?:[.,]\d{1,3})?)\s*(?:kg|lbs?|g|ml|l|each|pcs?)?\s*@\s*\$?\s*(\d+[.,]\d{2})\s*$/i;
@@ -125,6 +126,18 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  // Digital till start/end markers are useful order evidence but never owners
  // of the neighbouring product's price.
  const fragments=new Set(boxes.filter(b=>/^\d{1,3}$/.test(b.text.trim())||/^(?:d[eé]but|fin)\s+selfscan$/i.test(b.text.trim())).map(b=>b.index));
+ // OCR sometimes reads the VAT marker B as 8. Treat it as part of a
+ // price only in a column established by several correctly read markers.
+ // Preserve the actual glyph in the text shown for review.
+ const marked=boxes.filter(b=>/^\d+[.,]\d{2}\s+B$/i.test(b.text.trim()));
+ if(marked.length>=3){
+  const slope=median(marked.map(b=>b.slope));
+  const column=b=>b.x+b.width/2+slope*b.y;
+  const right=median(marked.map(column)),tolerance=median(marked.map(b=>b.h))*1.5;
+  if(marked.filter(b=>Math.abs(column(b)-right)<=tolerance).length>=3){
+   for(const b of boxes)if(/^\d+[.,]\d{2}\s+8$/.test(b.text.trim())&&Math.abs(column(b)-right)<=tolerance)b.money=true;
+  }
+ }
  // Some receipts print both a unit price and the line total in numeric
  // columns. The wider right column is the purchase amount. Require a clear
  // gap and several amounts there before excluding the left numeric column.
@@ -142,13 +155,16 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
  const across=box=>box.x+(baseline||0)*box.y;
  const unitHeading=boxes.find(box=>/^prijs$/i.test(box.text.trim()));
  const totalHeading=boxes.find(box=>/^bedrag$/i.test(box.text.trim()));
- const descriptionHeading=boxes.find(box=>/^aant\.?\s+omschr[i1]jving$/i.test(box.text.trim()));
+ const descriptionHeading=boxes.find(box=>isDutchDescriptionHeading(box.text));
  const dutchTable=descriptionHeading&&unitHeading&&totalHeading&&
   across(descriptionHeading)<across(unitHeading)&&across(unitHeading)<across(totalHeading)&&
   [unitHeading,totalHeading].every(box=>Math.abs(projected(box,descriptionHeading.x)-descriptionHeading.y)<descriptionHeading.h);
  if(dutchTable){
   const boundary=(across(unitHeading)+across(totalHeading))/2;
-  for(const box of boxes)box.money=across(box)>boundary&&/^\s*[-−]?\d+[.,]{1,2}\d{2}(?:\s+[1-3])?\s*$/.test(box.text);
+  for(const box of boxes){
+   box.money=across(box)>boundary&&/^\s*[-−]?\d+[.,]{1,2}\d{2}(?:\s+[1-3])?\s*$/.test(box.text);
+   if(across(box)>across(totalHeading)&&/^\s*\p{L}\s*$/u.test(box.text))fragments.add(box.index);
+  }
  }
  const anchors=boxes.filter(b=>!b.money&&!fragments.has(b.index)&&Math.abs(b.slope)<1),prices=boxes.filter(b=>b.money);
  if(!anchors.length)return {lines:boxes.map(b=>b.text),observations:[],unmatched:prices.map(b=>b.index),ambiguous:[],assignments:[]};
@@ -186,9 +202,21 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
   if(pricePattern.test(text))continue;
   const rateTotal=rate?Math.round(Number(rate[1].replace(',','.'))*moneyValue(rate[2])):multiplier?Number(multiplier[1])*moneyValue(multiplier[2]):null;
   const priorTotal=prior?Math.round(Number(prior[1].replace(',','.'))*moneyValue(prior[2])):null;
+  // A till can repeat the count before the SKU and again on a separate
+  // price line. A cheap single item above must not lose its price to that
+  // label because of the slope of a short, noisy amount box.
+  const prefix=text.trim().match(/^\((\d{1,3})\)\s*\d{3,}/);
+  const nextRate=prefix&&kept[i+1]&&label(kept[i+1]).match(ratePattern);
+  const countedTotal=nextRate&&Number(nextRate[1])===Number(prefix[1])?
+   Number(prefix[1])*moneyValue(nextRate[2]):null;
   const hasAmount=/\d+[.,]\d{2}\s*[A-Z*]{0,3}$/.test(text)&&!text.includes('@')&&!multiplier;
+  // A bottle size can lose its trailing L. The following deposit, a VAT
+  // marker and a separate amount on this baseline establish a second field.
+  const bottle=hasAmount&&/\p{L}.*\s\d[.,]\d{2}$/u.test(text)&&/^pfand\b/i.test(kept[i+1]?label(kept[i+1]):'');
+  if(/^posten\s*:?\s*\d+$/i.test(text))continue;
   for(let j=0;j<m;j++){
    const price=prices[j],negative=/[-−]/.test(price.text);
+   if(countedTotal&&!negative&&moneyValue(price.text)!==countedTotal)continue;
    const promotion=/^(?:\d+\s+FOR\b|DISCOUNT\b|SAVINGS?\b|COUPON\b|(?:\d+\s+)?(?:TPD\s*\/|\/\s*\d))/i.test(text.trim())||dutchTable&&/^korting\b/i.test(text);
    if(negative&&!promotion)continue;
    // A sale notice is receipt metadata. A nearby positive amount still
@@ -196,8 +224,15 @@ export function assembleSpatial(record,{threshold=1.5,margin=0.25}={}){
    if(!negative&&(/^FINAL\s+SALE\b/i.test(text)||dutchTable&&(promotion||/^\d+\s+zegels\b/i.test(text))))continue;
    const labelRight=Math.max(...row.members.map(b=>b.x+b.width/2)),priceLeft=price.x-price.width/2;
    const descriptionDecimal=/^\d{3,14}\s+\D/.test(text)&&hasAmount&&!/[$₹£€]/.test(text)&&priceLeft-labelRight>a.h;
-   if(hasAmount&&!descriptionDecimal&&!(negative&&promotion)&&!dutchTable)continue;
-   const slope=(a.slope+price.slope)/2,d=Math.abs(price.y-a.y-slope*(price.x-a.x))/Math.max(1,(a.h+price.h)/2);
+   const bottlePrice=bottle&&priceLeft-labelRight>a.h&&/\d[.,]\d{2}\s+[AB]$/i.test(price.text);
+   if(hasAmount&&!descriptionDecimal&&!bottlePrice&&!(negative&&promotion)&&!dutchTable)continue;
+   // In a labelled table the unit amount is the closest reliable anchor
+   // for the total. A lost discount minus must not shift an entire column
+   // by a row just to use one more price.
+   const reference=dutchTable&&row.members.find(b=>/^\d+[.,]{1,2}\d{2}$/.test(b.text.trim())&&Math.abs(across(b)-across(unitHeading))<3*medianHeight);
+   const anchor=reference||a,slope=(anchor.slope+price.slope)/2;
+   const d=Math.abs(price.y-anchor.y-slope*(price.x-anchor.x))/Math.max(1,(anchor.h+price.h)/2);
+   if((reference||bottlePrice)&&d>.75)continue;
    if(d>(negative&&promotion?3:threshold))continue;
    let w=(negative?4:3)-d,observed=moneyValue(price.text);
    if(!negative&&rateTotal!==null&&observed!==null){if(Math.abs(observed-rateTotal)>3)continue;w+=2;}

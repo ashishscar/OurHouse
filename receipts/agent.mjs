@@ -15,6 +15,39 @@ export function validateTranscription(value){
  const labels=Array.isArray(value.labels)&&value.labels.length<=180?value.labels.map(v=>v&&({...v,name:v.shortName??v.name})).filter(v=>v&&Number.isInteger(v.line)&&v.line>=0&&v.line<lines.length&&typeof v.name==='string'&&v.name.trim()&&v.name.length<=80&&!/[\u0000-\u001f<>]/.test(v.name)&&['pantry','household','unknown'].includes(v.section)).map(v=>({line:v.line,name:v.name.trim(),section:v.section})):[];
  return {lines,...(Array.isArray(value.labels)?{labels}:{})};
 }
+function readerBand(band){
+ if(band===undefined)return null;
+ if(!Array.isArray(band)||band.length!==2||!band.every(v=>Number.isFinite(v)&&Number.isInteger(2*v))||band[0]<0||band[1]>1200||band[0]>=band[1]){
+  throw new AppError('Invalid receipt section.',400,'AI_IMAGE');
+ }
+ return band;
+}
+function privateTranscript(text,band){
+ if(text.length>55000)throw Error('RESULT');
+ const value=JSON.parse(text);
+ if(!band||!Array.isArray(value?.regions))return validateTranscription(text);
+ // Forward only validated, section-local quadrilaterals and product text.
+ if(value.regions.length>240)throw Error('RESULT');
+ const regions=value.regions.map(region=>{
+  if(!Array.isArray(region)||![3,4].includes(region.length))throw Error('RESULT');
+  const [label,score,quad]=region;
+  if(typeof label!=='string'||!label.trim()||label.length>180||/[\u0000-\u001f<>]/.test(label)||
+     !Number.isFinite(score)||score<0||score>1||!Array.isArray(quad)||quad.length!==4||
+     quad.some(p=>!Array.isArray(p)||p.length!==2||p.some((v,i)=>!Number.isFinite(v)||v<0||v>(i?1200:1400))))throw Error('RESULT');
+  const center=quad.reduce((y,p)=>y+p[1],0)/4;
+  if(center<band[0]||center>=band[1])throw Error('RESULT');
+  if(region.length===3)return [label.trim(),score,quad];
+  // The optional alternative is only the final cent digit observed by OCR.
+  // Never forward additional free text, alternate names or whole amounts.
+  const alt=region[3];
+  if(!/^\$?\d{1,4}[.,]\d{2}$/.test(label)||!Array.isArray(alt)||alt.length!==2||
+     !Number.isInteger(alt[0])||alt[0]<0||alt[0]>9||alt[0]===Number(label.at(-1))||
+     !Number.isFinite(alt[1])||alt[1]<.05||alt[1]>.5)throw Error('RESULT');
+  return [label,score,quad,alt];
+ });
+ if(!regions.length&&Array.isArray(value.lines)&&!value.lines.length)return {lines:[],regions};
+ return {...validateTranscription({lines:value.lines}),regions};
+}
 function validateImage(body){
  if(body.consent!==RECEIPT_CONSENT)throw new AppError('Choose receipt AI before sending a photo to Cloudflare.',403,'AI_CONSENT');
  const image=body.image;if(typeof image!=='string'||image.length>1400000||!/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(image))throw new AppError('Choose a smaller JPEG receipt section.',413,'AI_IMAGE');
@@ -27,18 +60,51 @@ async function budget(store,scope,max){
  const day=Math.floor(Date.now()/86400000),row=await store.one('INSERT INTO receipt_ai_budget(scope,day,calls) VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET day=excluded.day,calls=CASE WHEN receipt_ai_budget.day=excluded.day THEN receipt_ai_budget.calls+1 ELSE 1 END RETURNING calls',digest('receipt-ai:'+scope),day);
  if(row.calls>max)throw new AppError('The daily receipt AI limit was reached. Use on-device reading or try tomorrow.',429,'AI_LIMIT');
 }
+// Each private recognizer serializes inference to protect its memory limit.
+// Keep only the number of active requests on each configured binding. Never
+// cache a response or pass a household identifier to the recognizer.
+const inFlight=new WeakMap();
+const pending=reader=>inFlight.get(reader)||0;
+async function privateRead(primary,secondary,init){
+ const reader=secondary?.fetch&&pending(secondary)<pending(primary)?secondary:primary;
+ inFlight.set(reader,pending(reader)+1);
+ try{
+  const response=await reader.fetch('https://receipt-ocr.internal/transcribe',init);
+  if(!response.ok)throw Error('READER_UNAVAILABLE');
+  return await response.text();
+ }finally{
+  const remaining=pending(reader)-1;
+  if(remaining)inFlight.set(reader,remaining);
+  else inFlight.delete(reader);
+ }
+}
 export async function readReceiptSection(store,user,env,body){
  const membership=await store.membership(user);
  if(!['admin','editor'].includes(membership.role))throw new AppError('Member access is required to scan receipts.',403,'ACCESS');
  if(body.house!==membership.house)throw new AppError('Your household changed. Scan the receipt again.',409,'STALE_CONTEXT');
  const image=validateImage(body);
- if(!env.RECEIPT_AI?.run)throw new AppError('Receipt AI is unavailable. Use on-device reading.',503,'AI_UNAVAILABLE');
+ const privateReader=env.RECEIPT_OCR;
+ const band=privateReader?.fetch?readerBand(body.band):null;
+ if(!privateReader?.fetch&&!env.RECEIPT_AI?.run)throw new AppError('Receipt AI is unavailable. Use on-device reading.',503,'AI_UNAVAILABLE');
  await store.rate('receipt-ai:'+user,24);
  await budget(store,'global',80);await budget(store,'house:'+membership.house,40);
  const run=async onProgress=>{let timer;
  try{
   const inference=(async()=>{
    const labeled=body.productLabels===true;
+   if(privateReader?.fetch){
+    // Service binding only. The recognizer needs the photo, never the member
+    // identity, household, session headers or a URL supplied by the client.
+    const headers={'content-type':'image/jpeg'};
+    if(band){headers['x-section-first']=String(band[0]);headers['x-section-last']=String(band[1]);}
+    const transcript=await privateRead(privateReader,env.RECEIPT_OCR_SECONDARY,{
+     method:'POST',headers,body:Buffer.from(image,'base64'),
+     redirect:'manual',signal:AbortSignal.timeout(39000)
+    });
+    const result=privateTranscript(transcript,band);
+    if(!labeled)delete result.labels;
+    return result;
+   }
    const output=await env.RECEIPT_AI.run(RECEIPT_MODEL,{messages:[{role:'system',content:labeled?instruction.replace('Return JSON {"lines":[...]} only.','Return JSON {"lines":[...],"labels":[...]} only.')+labeling:instruction},{role:'user',content:[{type:'text',text:'Transcribe this receipt section completely.'},{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+image}}]}],temperature:0,max_tokens:labeled?4800:3500,chat_template_kwargs:{enable_thinking:false},stream:!!onProgress,store:false,response_format:{type:'json_schema',json_schema:{name:'receipt_section',strict:true,schema:labeled?labelSchema:schema}}});
    if(output?.getReader)return validateTranscription(await receiptStream(output,onProgress));
    const candidate=output.choices?.[0];if(candidate?.finish_reason&&candidate.finish_reason!=='stop')throw Error('TRUNCATED');
@@ -50,7 +116,7 @@ export async function readReceiptSection(store,user,env,body){
   // one or more line totals. Reject the section for on-device re-reading.
   if(body.productLabels===true&&new Set(result.labels?.map(label=>label.line)).size>parseReceipt(result.lines.join('\n')).length)throw Error('MISSING_PRICES');
   const after=await store.membership(user);if(after.house!==membership.house||!['admin','editor'].includes(after.role))throw new AppError('Your family access changed. Scan again.',409,'STALE_CONTEXT');
-  return {...result,engine:'cloudflare-receipt-ai',model:RECEIPT_MODEL};
+  return {...result,engine:'cloudflare-receipt-ai',model:privateReader?.fetch?'ourhouse-receipt-ocr':RECEIPT_MODEL};
  }catch(e){if(e instanceof AppError)throw e;throw new AppError('Receipt AI could not finish this section. Use on-device reading or try again.',503,'AI_UNAVAILABLE');}
  finally{clearTimeout(timer);}
  };
