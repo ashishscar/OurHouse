@@ -213,6 +213,30 @@ function catalogMatch(row,retailer){
  const printed=new Set(labelKey(row.receiptName||row.name).replace(/\bCRLSH\b/g,'CRUSH').split(' '));
  return catalogTermsMatch(entry,printed)?entry:null;
 }
+// A partially printed pack can be suggested only when the maker, product
+// and surviving weight digits agree. Never override a measured quantity.
+const makerPacks=[
+ ['Lieken Urkorn','Vitaminbrot',400,'https://www.lieken-urkorn.de/produkte/produkt/vitaminbrot'],
+ ['Lieken Urkorn','Fitnessbrot',500,'https://www.lieken-urkorn.de/produkte/produkt/fitnessbrot'],
+ ['Lieken Urkorn','Mehrkorn',500,'https://www.lieken-urkorn.de/produkte/produkt/mehrkorn']
+];
+function suggestMissingSize(item){
+ if(item.unit!=='pcs'||item.packSize||item.quantityKnown||item.measurementConflict||item.warning||
+    item.excludedFromPantry||item.section==='household'||item.qty!==1||item.packCount!==1)return;
+ const label=item.receiptName.trim().toLowerCase();
+ const damaged=label.match(/^(.+)\s+(\p{L}{7,})\s+(\d{2})[co(]\s*[gl1]$/u);
+ if(!damaged)return;
+ const [,brand,product,prefix]=damaged;
+ const matches=makerPacks.filter(([maker,title,grams])=>{
+  if(brand!==maker.toLowerCase()||product.length!==title.length||String(grams)!==prefix+'0')return false;
+  return [...title.toLowerCase()].filter((letter,i)=>letter!==product[i]).length<=1;
+ });
+ if(matches.length!==1)return;
+ const [maker,name,grams,catalogSource]=matches[0];
+ Object.assign(item,{name,nameSource:'verified-catalog',catalogSource,section:'kitchen',
+  qty:grams,unit:'g',pick:false,quantitySource:'catalog',
+  warning:'The pack size is hard to read. '+maker+' lists '+grams+' g. Check your pack before including this item.'});
+}
 function merchantProduct(receiptName,colesLogo,merchant,row){
  // Coles prints its own brand on every product after a standalone store logo.
  // Require that logo on this receipt; a word at the start of a product alone
@@ -547,6 +571,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
  // prefix in the review label when it agrees with the measured size. Keep
  // the pre-existing item key so rescanning cannot create a second import.
  for(const item of identified){
+  suggestMissingSize(item);
   if(!item.packSize||item.itemNumber||item.measurementConflict||item.ocrName)continue;
   const prefix=item.raw?.match(/^(\d+(?:[.,]\d{1,3})?)\s*(kg|g|ml|l)\s+/i);
   if(!prefix||Number(prefix[1].replace(',','.'))!==item.packSize||prefix[2].toLowerCase()!==item.packUnit)continue;

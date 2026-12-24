@@ -3,6 +3,18 @@ import assert from 'node:assert/strict';
 import {parseReceipt,parseReceiptFields,pantryReceipt,expenseReceipt,auditReceipt} from '../receipts/parser.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 
+test('centilitre packs preserve their printed unit and import total millilitres',()=>{
+ const pack=parseReceiptFields({label:'Sparkling Water 33CL',amount:'6.00',quantityLine:'3 @ 2.00'});
+ assert.deepEqual([pack.name,pack.packCount,pack.packSize,pack.packUnit,pack.qty,pack.unit],['Sparkling Water',3,33,'cl',990,'ml']);
+ const tray=parseReceiptFields({label:'6 x 25cl Soda',amount:'9.00'});
+ assert.deepEqual([tray.qty,tray.unit],[1500,'ml']);
+ assert.equal(parseReceiptFields({label:'TEST 250CLIP',amount:'1.50'}).packSize,undefined);
+});
+test('a glued mass may be followed by a distinct sales unit code, not a model number',()=>{
+ const rows=['Beetroot300g VKE','Peas750g UKE','Test300g VKE12','Sample300g MODEL'].map(label=>parseReceiptFields({label,amount:'3.50'}));
+ assert.deepEqual(rows.map(r=>r.packSize),[300,750,undefined,undefined]);
+});
+
 test('department totals and detached table counts do not become purchases',()=>{
  const text=['Prix unitaire TTC Total TTC','EPICERIE SALÉE (2 produits) 3.00','3.00','2','Test spaghetti 1.50','3','Test rice 2.20','6.60','Total 9.60'];
  const rows=parseReceipt(text.join('\n'));
