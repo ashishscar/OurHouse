@@ -157,6 +157,21 @@ test('private OCR errors and role changes withhold the transcript',async()=>{
   assert.equal(state.ai,0);
  }
 });
+test('only an allowed lane reaches the private OCR worker for an owned section',async()=>{
+ const {store,env}=setup();
+ const forwarded=[];
+ env.RECEIPT_OCR={async fetch(_url,init){
+  forwarded.push(init.headers);
+  return Response.json({lines:['Oats 2.49'],regions:[]});
+ }};
+ for(const readerLane of ['0',-1,2,null]){
+  await assert.rejects(readReceiptSection(store,'editor',env,{...body,band:[0,15],readerLane}),{code:'AI_IMAGE'});
+ }
+ await assert.rejects(readReceiptSection(store,'editor',env,{...body,readerLane:0}),{code:'AI_IMAGE'});
+ assert.deepEqual(forwarded,[]);
+ for(const readerLane of [0,1])await readReceiptSection(store,'editor',env,{...body,band:[0,15],readerLane});
+ assert.deepEqual(forwarded,[0,1].map(lane=>({'content-type':'image/jpeg','x-section-first':'0','x-section-last':'15','x-reader-lane':String(lane)})));
+});
 
 test('private reader validates section boundaries, regions and a second access check',async()=>{
  const region=['OATS',.97,[[0,3],[9,3],[9,7],[0,7]]];

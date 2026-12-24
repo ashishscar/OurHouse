@@ -3,6 +3,48 @@ import assert from 'node:assert/strict';
 import {identifyReceiptItems,receiptSection,supportedName,qualifiedReceiptName} from '../receipts/identity.mjs';
 import {documentFrom} from '../receipts/document.mjs';
 import {parseReceipt,auditReceipt} from '../receipts/parser.mjs';
+test('confirmed cheese variants can enter Pantry while other variants retain review',()=>{
+ const text=[
+  'ST MORET NATURE 17,8%MG 400G 5.15',
+  'MOZZARELLA PAST.19%U BI0125G 2.85',
+  'Fromage à tartiner Madame Loïk - Fouetté Nature - 320g 3.85',
+  'ST MORET NATURE 17,8%MG 200G 3.10',
+  'MOZZARELLA PAST.19%U BI EXTRA 125G 3.25',
+  'MADAME LOIK FOUETTE SAUMON 320G 4.15',
+  'F.FRAIS NATU. U BIO 500G 4.35'
+ ].join('\n');
+ const rows=identifyReceiptItems(parseReceipt(text));
+ assert.deepEqual(rows.slice(0,3).map(({name,section,qty})=>[name,section,qty]),[
+  ['Plain cheese spread 17.8%','kitchen',400],
+  ['Organic mozzarella 19%','kitchen',125],
+  ['Plain whipped cheese spread','kitchen',320]
+ ]);
+ assert.ok(rows.slice(0,3).every(row=>row.nameSource==='verified-catalog'&&!row.warning));
+ assert.ok(rows.slice(3).every(row=>row.section===''));
+ assert.equal(rows.at(-1).name,'Plain organic fromage blanc');
+ assert.match(rows.at(-1).warning,/rennet/);
+});
+
+test('recognizable multilingual receipt phrases retain the flavor, form and original scan',()=>{
+ const text=[
+  'CONFITURE CASSIS U BI0 290G 4.27',
+  'BONDUELLE PEPERONI GRIGL 450G 5.90',
+  'PANE AFFETTATO CASERECCI0 740G 3.20',
+  'WEISSKRAUT/KOHL LOSE 6QB 2.49',
+  '365WFM 0G NO SGR KETCHUP 460G 3.99',
+  'ROSETTA NOIR SPECIAL 3.29'
+ ].join('\n');
+ const original=parseReceipt(text),items=identifyReceiptItems(original);
+ assert.deepEqual(items.map(row=>row.name),[
+  'Organic blackcurrant jam','Grilled peppers','Sliced country bread','Loose white cabbage',
+  'Organic ketchup, no added sugar','ROSETTA NOIR SPECIAL'
+ ]);
+ assert.deepEqual(items.map(row=>[row.receiptName,row.raw,row.qty,row.amount]),
+  original.map(row=>[row.name,row.raw,row.qty,row.amount]));
+ assert.equal(items[4].qty,460);
+ assert.equal(items[4].unit,'g');
+});
+
 test('short names for damaged product phrases keep the OCR evidence and stock intact',()=>{
  const text=['BATHRO0M TISSUE 5.25','30ISSON SOJA NA 1L 1.40',
   'PAPRIKA RAT 500G 3.65','MuSS. MuSS-MoUgat-Creme 400G 4.20'].join('\n');
@@ -108,7 +150,7 @@ test('Italian VAT columns stay out of names and grounded products can lose a lea
  assert.deepEqual(doc.items.map(item=>[item.receiptName,item.name,item.amount]),[
   ['PAGNAN MISTO FRUTTA ELITE','MISTO FRUTTA ELITE','5.49'],
   ['PODERE UOVA M GIALLE SCAT','UOVA M GIALLE SCAT','3.90'],
-  ['PANE AFFETTATO CASERECCIO','PANE AFFETTATO CASERECCIO','0.43'],
+  ['PANE AFFETTATO CASERECCIO','Sliced country bread','0.43'],
   ['ASIAGO BROCCOLI ROSETTA K','ASIAGO BROCCOLI ROSETTA K','2.20']
  ]);
  assert.equal(doc.items[3].section,'');

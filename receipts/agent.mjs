@@ -85,6 +85,10 @@ export async function readReceiptSection(store,user,env,body){
  const image=validateImage(body);
  const privateReader=env.RECEIPT_OCR;
  const band=privateReader?.fetch?readerBand(body.band):null;
+ const lane=privateReader?.fetch?body.readerLane:undefined;
+ if(lane!==undefined&&(!band||(lane!==0&&lane!==1))){
+  throw new AppError('Invalid receipt section.',400,'AI_IMAGE');
+ }
  if(!privateReader?.fetch&&!env.RECEIPT_AI?.run)throw new AppError('Receipt AI is unavailable. Use on-device reading.',503,'AI_UNAVAILABLE');
  await store.rate('receipt-ai:'+user,24);
  await budget(store,'global',80);await budget(store,'house:'+membership.house,40);
@@ -97,6 +101,7 @@ export async function readReceiptSection(store,user,env,body){
     // identity, household, session headers or a URL supplied by the client.
     const headers={'content-type':'image/jpeg'};
     if(band){headers['x-section-first']=String(band[0]);headers['x-section-last']=String(band[1]);}
+    if(lane!==undefined)headers['x-reader-lane']=String(lane);
     const transcript=await privateRead(privateReader,env.RECEIPT_OCR_SECONDARY,{
      method:'POST',headers,body:Buffer.from(image,'base64'),
      redirect:'manual',signal:AbortSignal.timeout(39000)

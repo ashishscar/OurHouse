@@ -326,7 +326,10 @@ function quantity(body){
  if(counted){count=Number(counted[1]);name=name.slice(counted[1].length).trim();known=true;}
  if(lead){count=Number(lead[1]);name=name.slice(lead[0].length);known=true;}
  const itemNumber=name.match(/^(\d{4,14}\/\d{1,4}|\d{3}-\d{4}-\d|\d{3,14})\s+/)?.[1]||trailingCode,multi=name.match(new RegExp(String.raw`(?<!\d)(\d{1,3})\s*[x×]\s*(\d+(?:[.,]\d{1,3})?)\s*(${unitPattern})\b`,'i'));
- const measurements=multi?[]:[...name.matchAll(new RegExp(measurement.source,'gi'))];
+ // An OCR reading such as 0G can be a damaged organic marker. It is never
+ // a valid purchase size and must not hide a later positive measurement.
+ const measurements=multi?[]:[...name.matchAll(new RegExp(measurement.source,'gi'))].filter(match=>
+  num(match[1])>0&&!(match.index===0&&itemNumber&&match[1]===itemNumber));
  // A damaged store code can look like a size at the very start of a label.
  // When a second explicit size follows the product words, use that printed
  // package size and require review of the conflicting leading reading.
