@@ -8,6 +8,7 @@ test('a single supported letter can repair a grocery word without guessing codes
  const vote=(index,p=.25)=>[index,.7,[['O',p]]];
  assert.equal(decodeLabel('C0FFEE 200G 2.00',[vote(1),vote(8),vote(15)]),'COFFEE 200G 2.00');
  assert.equal(decodeLabel('Fr0zen',[vote(2)]),'Frozen');
+ assert.equal(decodeLabel('BATHRO0M TISSUE',[vote(6)]),'BATHROOM TISSUE');
  assert.equal(decodeLabel('C0FFEE',[vote(1,.001)]),'C0FFEE');
  assert.equal(decodeLabel('C0FFEE',[]),'C0FFEE');
  assert.equal(decodeLabel('M0DEL',[vote(1)]),'M0DEL');
@@ -68,4 +69,8 @@ test('manufacturer suggestions preserve the label and stay unselected until chec
   const [other]=identifyReceiptItems(pantryReceipt(printed+' 3.50'));
   assert.equal(other.quantitySource,undefined);
  }
+});
+test('a parsed centilitre size preserves the original label and the alcohol exclusion',()=>{
+ const [row]=identifyReceiptItems(pantryReceipt('33CL LA FLAQUE IPA 3.49'));
+ assert.deepEqual([row.receiptName,row.qty,row.unit,row.excludedFromPantry],['33CL LA FLAQUE IPA',330,'ml',true]);
 });

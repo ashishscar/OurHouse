@@ -554,7 +554,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   const vegetarianPasta=/\b(?:tortellini|ravioli)\b.*\b(?:ricott|epin|spinach|fromage|cheese)/i.test(receiptName)&&!excludedFood.test(receiptName);
   const buckwheatGalette=/\b\d*galet\w*\b.*\bsarrasin\b/i.test(receiptName);
   const foldedName=receiptName.normalize('NFD').replace(/\p{M}/gu,'');
-  const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||frenchExcluded.test(receiptName)||frenchNonveg.test(receiptName)||germanMeat.test(receiptName)||dutchWine.test(receiptName))&&!plantBasedSeasoning||nonVegetarianTypes.test(receiptName)||excludedEggs.test(receiptName)||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName)||/\bsalam[lt]\b/i.test(receiptName);
+  const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||(frenchExcluded.test(receiptName)||row.packUnit==='cl'&&frenchExcluded.test(row.packSize+'CL '+receiptName))||frenchNonveg.test(receiptName)||germanMeat.test(receiptName)||dutchWine.test(receiptName))&&!plantBasedSeasoning||nonVegetarianTypes.test(receiptName)||excludedEggs.test(receiptName)||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName)||/\bsalam[lt]\b/i.test(receiptName);
   const rennetReview=(uncertainRennet.test(foldedName.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O'))||dutchRennetReview.test(receiptName)||/\bsir(?:a|evi)?\s+(?:list|tvrdi|ribani)|\b(?:tvrdi|ribani)\s+sir\b/i.test(receiptName))&&!/\b(?:paneer|vegan|plant.based|vegetarian|microbial\s+rennet)\b/i.test(receiptName);
   const dessertReview=/\bmousse\b/i.test(receiptName)&&!/\b(?:vegan|plant.based|vegetarian)\b/i.test(receiptName);
   // This style often contains ham. Preserve the label for review unless
@@ -573,7 +573,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
  for(const item of identified){
   suggestMissingSize(item);
   if(!item.packSize||item.itemNumber||item.measurementConflict||item.ocrName)continue;
-  const prefix=item.raw?.match(/^(\d+(?:[.,]\d{1,3})?)\s*(kg|g|ml|l)\s+/i);
+  const prefix=item.raw?.match(/^(\d+(?:[.,]\d{1,3})?)\s*(kg|g|cl|ml|l)\s+/i);
   if(!prefix||Number(prefix[1].replace(',','.'))!==item.packSize||prefix[2].toLowerCase()!==item.packUnit)continue;
   if(!item.raw.slice(prefix[0].length).startsWith(item.receiptName))continue;
   item.ocrName=item.receiptName;
