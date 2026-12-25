@@ -78,7 +78,7 @@ const italianFood=/\b(?:uova|pane|panettone|peperoni|broccoli|tortelli|zucca|pol
 // Keep local-language product words in the label. Avoid inferring food
 // from a retailer or the price when there is no readable product type.
 const pantryStaples=/\b(?:farines?|jabuk[ae]|krušk[ae]|grožđe|krumpir|rajčic[ae]|krastavac|salata|rukola|rikula|mrkva|grah|riža|papar|bademi?|napitak|sok|maslac|kruh|brašno|mlijeko|jogurt|[šs]e[ćc]er)\b/iu;
-const groundedFoodTypes=/\b(?:artichokes?|blueberr(?:y|ies)|kombucha|hibiscus|watermelons?|wmelon|mini cuc|sipw stwbrry|phila soft plain)\b/i;
+const groundedFoodTypes=/\b(?:artichokes?|blueberr(?:y|ies)|cinnamon|kombucha|hibiscus|watermelons?|wmelon|mini cuc|sipw stwbrry|phila soft plain)\b/i;
 const dutchFood=/\b(?:trostomaten|bleekselderij|winterpeen|mandarijnen|bananen|sinaasappel\s*sap|bieslook|tomatenblokjes|kruidnoten|linzen|kwark|slagroom|(?:quiche|taart|croissant)deeg|tante\s+fanny\s+deeg)\b/i;
 // The retailer catalog establishes the product type, not a pack size.
 // https://www.hoogvliet.com/product/stoney-creek-doos-shiraz
@@ -86,6 +86,7 @@ const dutchWine=/\b(?:stoney\s+creek\s+shiraz|rode\s+wijn|witte\s+wijn)\b/i;
 const dutchRennetReview=/\b(?:kaasbro[od]{2}j[e8]s?|geitenkaas|parmigiano)\b/i;
 const nonVegetarianTypes=/(?:^|\s)(?:šunka|[šs]unkom|salama|piletina|svinjetina|govedina|jaja|jaje)(?:\s|$)/iu;
 const excludedEggs=/\b(?:eggs?|eggnog|[o0]eufs?|eier)\b/i;
+const fishTypes=/\b(?:salmon|tuna|trout|mackerel|sardines?|anchov(?:y|ies)|haddock|tilapia)\b/i;
 export function receiptSection(label){
  // OCR can confuse O with zero inside a word. Use a classification-only copy;
  // the item's printed name, amount and quantity retain their source evidence.
@@ -226,6 +227,9 @@ function verifiedDairy(row,label){
  if(row.packSize===320&&/^fromage a tartiner madame loik fouette nature$/.test(printed)){
   return approved('Plain whipped cheese spread','https://www.paysanbreton.com/faq');
  }
+ if(row.packSize===500&&/^(?:f frais natu|fromage (?:blanc )?frais nature) u bio$/.test(printed)){
+  return approved('Plain organic fromage blanc','https://nutrifoodindex.com/product/fromage-blanc-frais-nature-lait-pasteurise-500g');
+ }
  if(row.packSize===125&&/^mozzarella past 19\s*%\s*u bi[o0]?$/.test(printed)&&
     (/\bbi[o0]$/.test(printed)||/\bu\s+bi[0o]125\s*g\b/i.test(row.raw||''))){
   // U's product record identifies the 125 g, 19% variant and its ingredients
@@ -324,6 +328,8 @@ function clarifyPrintedName(label){
  // https://www.rewe.de/shop/p/rewe-bio-nuss-nougat-creme-400g/1004052
  if(/^(?:nuss|muss) (?:nuss|muss) [nm]ougat creme$/i.test(text))return 'Nut nougat spread';
  if(/^f frais natu u bio$/i.test(text))return 'Plain organic fromage blanc';
+ if(/^(?:r )?raclette tranches?'? 26\s*%$/i.test(text))return 'Sliced raclette 26%';
+ if(/^hass avocados?$/i.test(text))return displayOrder(text);
  const folded=text.normalize('NFD').replace(/\p{M}/gu,'');
  if(/^confiture cassis u bi[o0]$/i.test(folded))return 'Organic blackcurrant jam';
  if(/^pdt micro [o0]n$/i.test(folded))return 'Microwave potatoes';
@@ -590,8 +596,12 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   const milk=/^81162002178(?:4)?$/.test(String(row.itemNumber||''))&&
    /^(?:f[aer]{1,2}lf|fairlife)\s+milk\s+2%$/i.test(receiptName)?
    {name:'2% Milk',section:'kitchen',source:'https://www.foodbasics.ca/aisles/dairy-eggs/milk-cream-butter/2-whole-milk/2-lactose-free-milk/p/811620021784'}:null;
+  // Asiago Food sells these florets as a single-ingredient frozen vegetable.
+  // Require both the brand and the full product type before resolving Asiago.
+  const broccoli=/^asiago(?: food)? broccoli (?:a )?rosett[ae](?: k(?:g)?)?$/i.test(receiptName)?
+   {name:'Frozen broccoli florets',section:'kitchen',animalRennet:false,source:'https://www.asiagofood.it/en/prodotti/broccoli-florets-1kg/'}:null;
   const dairy=verifiedDairy(row,receiptName);
-  const verified=catalog&&(!clear||clear===catalog.section)?catalog:plantBasedSeasoning||tomato||milk||dairy,merchantName=merchantProduct(receiptName,colesLogo,merchant,row);
+  const verified=catalog&&(!clear||clear===catalog.section)?catalog:plantBasedSeasoning||tomato||milk||dairy||broccoli,merchantName=merchantProduct(receiptName,colesLogo,merchant,row);
   // A short produce abbreviation can lose a single stroke. Require both
   // the full miniature-produce prefix and a printed food department.
   const produce=row.department==='kitchen'&&/^FM MINI C[JV]C$/i.test(receiptName)&&
@@ -608,7 +618,7 @@ export function identifyReceiptItems(rows,annotations=[],receiptText=''){
   const vegetarianPasta=/\b(?:tortellini|ravioli)\b.*\b(?:ricott|epin|spinach|fromage|cheese)/i.test(receiptName)&&!excludedFood.test(receiptName);
   const buckwheatGalette=/\b\d*galet\w*\b.*\bsarrasin\b/i.test(receiptName);
   const foldedName=receiptName.normalize('NFD').replace(/\p{M}/gu,'');
-  const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||(frenchExcluded.test(receiptName)||row.packUnit==='cl'&&frenchExcluded.test(row.packSize+'CL '+receiptName))||frenchNonveg.test(receiptName)||germanMeat.test(receiptName)||dutchWine.test(receiptName))&&!plantBasedSeasoning||nonVegetarianTypes.test(receiptName)||excludedEggs.test(receiptName)||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName)||/\bsalam[lt]\b/i.test(receiptName);
+  const excluded=row.department==='exclude'&&!clear&&!vegetarianPasta&&!buckwheatGalette||verified?.section==='exclude'||(excludedFood.test(receiptName)||(frenchExcluded.test(receiptName)||row.packUnit==='cl'&&frenchExcluded.test(row.packSize+'CL '+receiptName))||frenchNonveg.test(receiptName)||germanMeat.test(receiptName)||dutchWine.test(receiptName))&&!plantBasedSeasoning||nonVegetarianTypes.test(receiptName)||excludedEggs.test(receiptName)||fishTypes.test(receiptName)&&clear!=='household'||verifiedGelatinProduct.test(receiptName)||nonStock.test(receiptName)||/\bsalam[lt]\b/i.test(receiptName);
   const rennetReview=verified?.animalRennet!==false&&(uncertainRennet.test(foldedName.replace(/(?<=\p{L})0|0(?=\p{L})/gu,'O'))||dutchRennetReview.test(receiptName)||/\bsir(?:a|evi)?\s+(?:list|tvrdi|ribani)|\b(?:tvrdi|ribani)\s+sir\b/i.test(receiptName))&&!/\b(?:paneer|vegan|plant.based|vegetarian|microbial\s+rennet)\b/i.test(receiptName);
   const dessertReview=/\bmousse\b/i.test(receiptName)&&!/\b(?:vegan|plant.based|vegetarian)\b/i.test(receiptName);
   // This style often contains ham. Preserve the label for review unless
