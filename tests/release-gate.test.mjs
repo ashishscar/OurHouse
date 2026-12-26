@@ -26,11 +26,21 @@ test('public smoke rejects a stale receipt bundle reference or bytes',async()=>{
  assert.equal((await publicSmoke(fixture())).passed,true);
  assert.ok(fetched.includes(receiptRoute),'the script must be fetched with its prepared cache version');
  await assert.rejects(
-  publicSmoke(fixture({html:shell.replace(receiptRoute,receiptPath+'?v=prior')})),
+  publicSmoke(fixture({html:shell.replace(receiptRoute,receiptPath+'?v=prior')}),{attempts:1}),
   /Production receipt bundle reference/
  );
  await assert.rejects(
-  publicSmoke(fixture({receipt:'same URL with stale asset bytes'})),
+  publicSmoke(fixture({receipt:'same URL with stale asset bytes'}),{attempts:1}),
   /Production public asset integrity check failed: \/ourhouse-receipts\.js/
  );
+ const delays=[];
+ const mixedEdge=fixture({html:shell.replace(receiptRoute,receiptPath+'?v=prior')});
+ const liveEdge=fixture();
+ fetched.length=0;
+ assert.equal((await publicSmoke(input=>(delays.length?liveEdge:mixedEdge)(input),{
+  attempts:2,
+  pause:async ms=>delays.push(ms)
+ })).passed,true);
+ assert.deepEqual(delays,[1000]);
+ assert.equal(fetched.filter(path=>path==='/api/performance').length,1);
 });

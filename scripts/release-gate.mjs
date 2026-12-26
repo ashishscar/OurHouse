@@ -30,33 +30,44 @@ function sameReader(a,b){return a.service===b?.service&&a.version===b.version&&
 async function upload(config){const output=await command([wrangler,'versions','upload','--config',config,'--message','OurHouse release '+RELEASE+'; staged and gated'],{capture:true});process.stdout.write(output);const id=output.match(/Version ID:\s*([a-f0-9-]{36})/i)?.[1];if(!id)throw Error('Cloudflare did not return a candidate version ID');return id;}
 async function deploy(config,id,message,dry=false){if(!/^[a-f0-9-]{36}$/.test(id||''))throw Error('Invalid recorded version');await command([wrangler,'versions','deploy',id+'@100','--config',config,'--yes','--message',message,...(dry?['--dry-run']:[])]);}
 export async function waitForRelease(probe,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms)),attempts=8){let observed='unavailable';for(let attempt=0;attempt<attempts;attempt++){try{const response=await probe(),health=await response.json();observed=String(response.status)+' / release '+String(health.release);if(response.status===200&&health.ok===true&&health.release===RELEASE)return;}catch{}if(attempt<attempts-1)await pause(1000);}throw Error('Production health/release check failed (observed '+observed+', expected '+RELEASE+')');}
-export async function publicSmoke(fetcher=fetch){
+export async function publicSmoke(fetcher=fetch,{attempts=30,pause=ms=>new Promise(resolve=>setTimeout(resolve,ms))}={}){
  const origin='https://ourhouse.ashishpatelaaa0.workers.dev';
- const readPublic=url=>fetcher(origin+url,{cache:'no-store',signal:AbortSignal.timeout(5000)});
- await waitForRelease(()=>readPublic('/api/health'));
- const shell=await readPublic('/');
- if(shell.status!==200)throw Error('Production app shell was not published');
- const html=await shell.text();
+ const deadline=AbortSignal.timeout(40000);
+ const readPublic=url=>fetcher(origin+url,{cache:'no-store',signal:AbortSignal.any([deadline,AbortSignal.timeout(5000)])});
  const local=readFileSync('public/app-shell.html','utf8');
  // The receipt script is served outside /assets/ and its cache version is
  // part of the URL installed clients load. Check the shell and that exact URL.
  const receiptScript=/<script\b[^>]*\ssrc="(\/ourhouse-receipts\.js(?:\?[^"#]*)?)"/g;
  const expectedReceipt=[...local.matchAll(receiptScript)];
- const liveReceipt=[...html.matchAll(receiptScript)];
- if(expectedReceipt.length!==1||liveReceipt.length!==1||liveReceipt[0][1]!==expectedReceipt[0][1]){
-  throw Error('Production receipt bundle reference does not match the prepared shell');
- }
+ if(expectedReceipt.length!==1)throw Error('Prepared shell must reference one receipt bundle');
  const assets=[...new Set([...local.matchAll(/(?:src|href)="(\/assets\/[^"?]+)/g)].map(match=>match[1]))];
  assets.push(expectedReceipt[0][1]);
- for(const url of assets){
-  const remote=await readPublic(url);
-  const filename=new URL(url,origin).pathname;
-  if(remote.status!==200||!Buffer.from(await remote.arrayBuffer()).equals(readFileSync('public'+filename))){
-   throw Error('Production public asset integrity check failed: '+url);
+ const expectedAssets=assets.map(url=>[url,readFileSync('public'+new URL(url,origin).pathname)]);
+ // Health, HTML and assets may reach the edge on different requests.
+ for(let attempt=1;;attempt++){
+  try{
+   await waitForRelease(()=>readPublic('/api/health'),pause,1);
+   const shell=await readPublic('/');
+   if(shell.status!==200)throw Error('Production app shell was not published');
+   const html=await shell.text();
+   const liveReceipt=[...html.matchAll(receiptScript)];
+   if(liveReceipt.length!==1||liveReceipt[0][1]!==expectedReceipt[0][1]){
+    throw Error('Production receipt bundle reference does not match the prepared shell');
+   }
+   if(!html.includes('ourhouse-features.js')||!html.includes('ourhouse-metrics.js'))throw Error('Production startup scripts were not published');
+   for(const [url,bytes] of expectedAssets){
+    const remote=await readPublic(url);
+    if(remote.status!==200||!Buffer.from(await remote.arrayBuffer()).equals(bytes)){
+     throw Error('Production public asset integrity check failed: '+url);
+    }
+   }
+   break;
+  }catch(error){
+   if(deadline.aborted||attempt>=attempts)throw error;
+   await pause(1000);
   }
  }
- if(!html.includes('ourhouse-features.js')||!html.includes('ourhouse-metrics.js'))throw Error('Production startup scripts were not published');
- const rejected=await fetcher(origin+'/api/performance',{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify({metrics:[{metric:'SYNC',bucket:'FAST',count:1}]})});
+ const rejected=await fetcher(origin+'/api/performance',{method:'POST',headers:{origin,'content-type':'application/json'},signal:AbortSignal.timeout(5000),body:JSON.stringify({metrics:[{metric:'SYNC',bucket:'FAST',count:1}]})});
  if(rejected.status!==401)throw Error('Anonymous performance mutation was not rejected');
  return {passed:true,checkedAt:new Date().toISOString(),release:RELEASE};
 }
