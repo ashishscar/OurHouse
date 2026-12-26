@@ -13,7 +13,17 @@ export async function stageSmoke(base,fetcher=fetch,expectedBuild){
  if(expectedBuild)assert.ok(meta.stagingBuild===expectedBuild,'Staging build mismatch: deploy this validated build before testing');
  assert.equal(meta.receiptOcr,SYNTHETIC_OCR_MODE,'Staging must provide synthetic receipt OCR for release checks');
  const run='qa'+C.hex(C.random(6)),accounts=new Map(),checks=[];let key,foreignKey;
- const request=async(actor,path,body,expected=200)=>{const response=await fetcher(origin+'/api/secure/'+path,{method:body?'POST':'GET',headers:{origin,'x-ourhouse-qa-run':run,'x-ourhouse-qa-actor':actor,...(body?{'content-type':'application/json'}:{})},...(body?{body:JSON.stringify(body)}:{}),signal:AbortSignal.timeout(20000)});assert.ok(response.status===expected,'Staging API status mismatch: '+path.split('?')[0]);if(path==='receipt-read'&&body?.stream===true&&response.ok){assert.match(response.headers.get('content-type')||'',/^application\/x-ndjson\b/);return (await response.text()).trim().split('\n').map(JSON.parse);}return response.json();};
+ const request=async(actor,path,body,expected=200,binary=false)=>{
+  const metadata=body&&binary?{...body,image:undefined}:null;
+  const payload=metadata?Buffer.from(body.image,'base64'):body?JSON.stringify(body):undefined;
+  const headers={origin,'x-ourhouse-qa-run':run,'x-ourhouse-qa-actor':actor};
+  if(body)headers['content-type']=binary?'image/jpeg':'application/json';
+  if(metadata)headers['x-ourhouse-receipt']=JSON.stringify(metadata);
+  const response=await fetcher(origin+'/api/secure/'+path,{method:body?'POST':'GET',headers,body:payload,signal:AbortSignal.timeout(20000)});
+  assert.ok(response.status===expected,'Staging API status mismatch: '+path.split('?')[0]);
+  if(path==='receipt-read'&&body?.stream===true&&response.ok){assert.match(response.headers.get('content-type')||'',/^application\/x-ndjson\b/);return (await response.text()).trim().split('\n').map(JSON.parse);}
+  return response.json();
+ };
  const connect=async actor=>{let state=await request(actor,'session');accounts.set(actor,{user:state.user});state=await request(actor,'account-key',{actor:state.user.id,revision:state.vault?.revision||0});const account={user:state.user,root:C.bytes(state.accountKey),state};accounts.set(actor,account);return account;};
  const record=name=>checks.push({name,passed:true});
  try{
@@ -36,13 +46,13 @@ export async function stageSmoke(base,fetcher=fetch,expectedBuild){
   const receiptScan=account=>({actor:account.user.id,house,consent:RECEIPT_CONSENT,image:SYNTHETIC_RECEIPT_IMAGE});
   const scan=await request('owner','receipt-read',receiptScan(owner));
   assert.deepEqual(scan.lines,SYNTHETIC_RECEIPT_LINES,'Authorized receipt scan did not use the synthetic reader');
-  const events=await request('member','receipt-read',{...receiptScan(member),stream:true,productLabels:true});
+  const events=await request('member','receipt-read',{...receiptScan(member),stream:true,productLabels:true},200,true);
   assert.deepEqual(events.slice(0,-1),[{type:'progress',lines:0},{type:'progress',lines:SYNTHETIC_RECEIPT_LINES.length}]);
   assert.equal(events.at(-1)?.type,'result');
   assert.deepEqual(events.at(-1).lines,SYNTHETIC_RECEIPT_LINES);
   assert.deepEqual(events.at(-1).labels,SYNTHETIC_RECEIPT_LABELS);
-  const denyScan=async(actor,body,status,code)=>{
-   const scan=await request(actor,'receipt-read',body,status);
+  const denyScan=async(actor,body,status,code,binary=false)=>{
+   const scan=await request(actor,'receipt-read',body,status,binary);
    assert.equal(scan.code,code);
    assert.equal(scan.lines,undefined,'Denied receipt scan returned a transcript');
   };
@@ -57,6 +67,10 @@ export async function stageSmoke(base,fetcher=fetch,expectedBuild){
   await denyScan('member',{...receiptScan(member),actor:owner.user.id},409,'STALE_CONTEXT');
   await denyScan('member',{...receiptScan(member),house:C.hex(C.random(16))},409,'STALE_CONTEXT');
   await denyScan('owner',{...receiptScan(owner),consent:null},403,'AI_CONSENT');
+  await denyScan('owner',{...receiptScan(owner),consent:null},403,'AI_CONSENT',true);
+  await denyScan('member',{...receiptScan(member),actor:owner.user.id},409,'STALE_CONTEXT',true);
+  await denyScan('viewer',receiptScan(viewer),403,'ACCESS',true);
+  await denyScan('owner',{...receiptScan(owner),image:'bm90LWpwZWc='},413,'AI_IMAGE',true);
   record('receipt reading enforces actor, household, role and consent');
   const receiptId=C.hex(C.random(32)),scope={actor:owner.user.id,house,epoch,id:receiptId},context={house,epoch,id:receiptId,purpose:'synthetic-release-receipt'},payload=C.seal(key,{data:'Synthetic receipt only'},context);
   const receipt=await request('owner','receipt',{actor:owner.user.id,house,scope,payload});assert.ok(C.open(key,receipt.payload,context).data==='Synthetic receipt only','Staging encrypted receipt failed');record('isolated encrypted receipt storage');

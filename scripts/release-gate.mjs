@@ -37,11 +37,13 @@ export async function publicSmoke(fetcher=fetch,{attempts=30,pause=ms=>new Promi
  const local=readFileSync('public/app-shell.html','utf8');
  // The receipt script is served outside /assets/ and its cache version is
  // part of the URL installed clients load. Check the shell and that exact URL.
- const receiptScript=/<script\b[^>]*\ssrc="(\/ourhouse-receipts\.js(?:\?[^"#]*)?)"/g;
- const expectedReceipt=[...local.matchAll(receiptScript)];
- if(expectedReceipt.length!==1)throw Error('Prepared shell must reference one receipt bundle');
+ const receiptScript=/<script\b[^>]*\ssrc="(\/ourhouse-(?:receipts|receipt-review)\.js(?:\?[^"#]*)?)"/g;
+ const receiptBundles=html=>[...html.matchAll(receiptScript)].map(match=>match[1]);
+ const expectedReceipt=receiptBundles(local);
+ if(expectedReceipt.length!==2||!expectedReceipt[0].startsWith('/ourhouse-receipts.js')||
+    !expectedReceipt[1].startsWith('/ourhouse-receipt-review.js'))throw Error('Prepared shell must reference both receipt bundles in order');
  const assets=[...new Set([...local.matchAll(/(?:src|href)="(\/assets\/[^"?]+)/g)].map(match=>match[1]))];
- assets.push(expectedReceipt[0][1]);
+ assets.push(...expectedReceipt);
  const expectedAssets=assets.map(url=>[url,readFileSync('public'+new URL(url,origin).pathname)]);
  // Health, HTML and assets may reach the edge on different requests.
  for(let attempt=1;;attempt++){
@@ -50,8 +52,8 @@ export async function publicSmoke(fetcher=fetch,{attempts=30,pause=ms=>new Promi
    const shell=await readPublic('/');
    if(shell.status!==200)throw Error('Production app shell was not published');
    const html=await shell.text();
-   const liveReceipt=[...html.matchAll(receiptScript)];
-   if(liveReceipt.length!==1||liveReceipt[0][1]!==expectedReceipt[0][1]){
+   const liveReceipt=receiptBundles(html);
+   if(liveReceipt.length!==expectedReceipt.length||liveReceipt.some((url,index)=>url!==expectedReceipt[index])){
     throw Error('Production receipt bundle reference does not match the prepared shell');
    }
    if(!html.includes('ourhouse-features.js')||!html.includes('ourhouse-metrics.js'))throw Error('Production startup scripts were not published');
