@@ -2,6 +2,8 @@ import {receiptStream} from './stream.mjs';
 import {AppError} from '../lib/domain.mjs';
 import {digest} from '../lib/cloud-store.mjs';
 import {parseReceipt} from './parser.mjs';
+import {validateReceiptNameCorrections} from './name-review.mjs';
+import {secondReadReceiptNames} from './name-selector.mjs';
 export const RECEIPT_MODEL='@cf/google/gemma-4-26b-a4b-it';
 export const RECEIPT_CONSENT='cloudflare-receipt-ai-v1';
 const schema={type:'object',properties:{lines:{type:'array',maxItems:180,items:{type:'string',maxLength:180}}},required:['lines'],additionalProperties:false};
@@ -46,7 +48,8 @@ function privateTranscript(text,band){
   return [label,score,quad,alt];
  });
  if(!regions.length&&Array.isArray(value.lines)&&!value.lines.length)return {lines:[],regions};
- return {...validateTranscription({lines:value.lines}),regions};
+ const nameCorrections=validateReceiptNameCorrections(regions,value.nameCorrections);
+ return {...validateTranscription({lines:value.lines}),regions,...(nameCorrections.length?{nameCorrections}:{})};
 }
 function validateImage(body){
  if(body.consent!==RECEIPT_CONSENT)throw new AppError('Choose receipt AI before sending a photo to Cloudflare.',403,'AI_CONSENT');
@@ -93,6 +96,7 @@ export async function readReceiptSection(store,user,env,body){
  await store.rate('receipt-ai:'+user,24);
  await budget(store,'global',80);await budget(store,'house:'+membership.house,40);
  const run=async onProgress=>{let timer;
+ const started=Date.now();
  try{
   const inference=(async()=>{
    const labeled=body.productLabels===true;
@@ -102,12 +106,17 @@ export async function readReceiptSection(store,user,env,body){
     const headers={'content-type':'image/jpeg'};
     if(band){headers['x-section-first']=String(band[0]);headers['x-section-last']=String(band[1]);}
     if(lane!==undefined)headers['x-reader-lane']=String(lane);
+    const jpeg=Buffer.from(image,'base64');
     const transcript=await privateRead(privateReader,env.RECEIPT_OCR_SECONDARY,{
-     method:'POST',headers,body:Buffer.from(image,'base64'),
+     method:'POST',headers,body:jpeg,
      redirect:'manual',signal:AbortSignal.timeout(39000)
     });
     const result=privateTranscript(transcript,band);
     if(!labeled)delete result.labels;
+    if(labeled&&band&&!result.nameCorrections?.length&&Date.now()-started<38600){
+     const nameCorrections=await secondReadReceiptNames(env.RECEIPT_NAME_READER,result.regions,jpeg,lane);
+     if(nameCorrections.length)result.nameCorrections=nameCorrections;
+    }
     return result;
    }
    const output=await env.RECEIPT_AI.run(RECEIPT_MODEL,{messages:[{role:'system',content:labeled?instruction.replace('Return JSON {"lines":[...]} only.','Return JSON {"lines":[...],"labels":[...]} only.')+labeling:instruction},{role:'user',content:[{type:'text',text:'Transcribe this receipt section completely.'},{type:'image_url',image_url:{url:'data:image/jpeg;base64,'+image}}]}],temperature:0,max_tokens:labeled?4800:3500,chat_template_kwargs:{enable_thinking:false},stream:!!onProgress,store:false,response_format:{type:'json_schema',json_schema:{name:'receipt_section',strict:true,schema:labeled?labelSchema:schema}}});
