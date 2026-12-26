@@ -79,7 +79,6 @@ test('a receipt AI quota response keeps in-flight successes and reads every rema
   w.OurHouseReceipts.prepare=async()=>({source:{width:720,height:11760},plan:{sections},page:async i=>i,release(){}});
   w.URL.createObjectURL=()=>'blob:synthetic-long-receipt';
   w.ReceiptScanner.fingerprint=async()=>'synthetic-quota-scan';
-  w.ReceiptScanner.base64=async i=>String(i);
   w.eval('loadScript=async()=>{}');
   const cloud=[],local=[];
   const line=i=>'RICE '+(i+1)+'.00';
@@ -89,7 +88,8 @@ test('a receipt AI quota response keeps in-flight successes and reads every rema
   const quotaSent=new Promise(resolve=>{resume=resolve;});
   w.fetch=async(url,options)=>{
    if(url!=='/api/secure/receipt-read')return original(url,options);
-   const i=Number(JSON.parse(options.body).image);
+   assert.equal(options.headers['content-type'],'image/jpeg');
+   const i=options.body;
    cloud.push(i);
    if(i===0){
     // Let the three already-started reads complete after the limit arrives.
@@ -110,7 +110,10 @@ test('a receipt AI quota response keeps in-flight successes and reads every rema
 });
 
 test('receipt AI asks first consent, remembers the account choice, is cached only within the current account, and never preselects products',async()=>{
- const h=harness({signedIn:true,household:true});try{await settle();const w=h.w;let calls=0;assert.equal(w.document.getElementById('receiptUseAI').checked,true);w.OurHouseReceipts.prepare=async(_file,_signal,options)=>{assert.equal(options.ai,true);return {source:{width:720,height:1280},plan:{sections:[{}]},page:async()=>({}),release(){}};};w.URL.createObjectURL=()=>"blob:synthetic-ai";w.ReceiptScanner.fingerprint=async()=>"synthetic-ai-scan";w.ReceiptScanner.base64=async()=>"synthetic-image";w.TextDecoder=TextDecoder;const original=w.fetch;w.fetch=async(url,options)=>{if(url==='/api/secure/receipt-read'){calls++;const body=JSON.parse(options.body);assert.equal(body.consent,'cloudflare-receipt-ai-v1');assert.equal(body.image,'synthetic-image');return new Response(JSON.stringify({type:'progress',lines:2})+'\n'+JSON.stringify({type:'result',lines:['FLOUR 2kg','3 @ $4.00 $12.00','TOTAL $12.00','Number of products: 3']})+'\n',{headers:{'content-type':'application/x-ndjson'}});}return original(url,options);};
+ const h=harness({signedIn:true,household:true});try{await settle();const w=h.w;let calls=0;assert.equal(w.document.getElementById('receiptUseAI').checked,true);w.OurHouseReceipts.prepare=async(_file,_signal,options)=>{assert.equal(options.ai,true);return {source:{width:720,height:1280},plan:{sections:[{}]},page:async()=>({}),release(){}};};w.URL.createObjectURL=()=>"blob:synthetic-ai";w.ReceiptScanner.fingerprint=async()=>"synthetic-ai-scan";w.ReceiptScanner.base64=async()=>"synthetic-image";w.TextDecoder=TextDecoder;const original=w.fetch;w.fetch=async(url,options)=>{if(url==='/api/secure/receipt-read'){if(options.headers['content-type']==='image/jpeg'){
+  assert.equal(JSON.parse(options.headers['x-ourhouse-receipt']).consent,'cloudflare-receipt-ai-v1');
+  return Response.json({error:'Open this request from OurHouse'},{status:403});
+ }calls++;const body=JSON.parse(options.body);assert.equal(body.consent,'cloudflare-receipt-ai-v1');assert.equal(body.image,'synthetic-image');return new Response(JSON.stringify({type:'progress',lines:2})+'\n'+JSON.stringify({type:'result',lines:['FLOUR 2kg','3 @ $4.00 $12.00','TOTAL $12.00','Number of products: 3']})+'\n',{headers:{'content-type':'application/x-ndjson'}});}return original(url,options);};
  const first=w.openReceiptScan({target:{files:[{}],value:''}});assert.equal(w.document.getElementById('receiptConsentDialog').open,true);assert.equal(calls,0);w.answerReceiptConsent(true);await first;assert.equal(calls,1);assert.equal(w.document.querySelector('[aria-label="Quantity 1"]').value,'6');assert.equal(w.document.querySelectorAll('#scanReviewList input[type=checkbox]:checked').length,0);assert.match(w.document.getElementById('scanReceiptDetails').textContent,/Cloudflare receipt AI/);
  await w.openReceiptScan({target:{files:[{}],value:''}});assert.equal(calls,1);assert.equal(w.document.getElementById('receiptConsentDialog').open,false);assert.equal(w.localStorage.getItem('ourhouse.receipt-reader:qa'),'allow-v1');assert.match(w.document.getElementById('scanReceiptDetails').textContent,/Previous scan reused/);w.stopReceiptReading();assert.equal(w.document.getElementById('receiptUseAI').checked,true);w.RoomioFamily.lockView();assert.equal(w.document.getElementById('receiptUseAI').checked,false);assert.equal(w.document.getElementById('scanReceiptDetails').textContent,'');assert.deepEqual(h.errors,[]);
  }finally{h.close();}
@@ -150,9 +153,9 @@ test('receipt identity keeps successful AI sections, reads only a failed section
  const h=harness({signedIn:true,household:true});try{await settle();const w=h.w;let recognized=0,prepared=0;
  w.document.getElementById('receiptUseAI').checked=true;w.localStorage.setItem('ourhouse.receipt-reader:qa','allow-v1');
  w.OurHouseReceipts.prepare=async()=>{prepared++;return {source:{width:800,height:1800},plan:{sections:[{top:0,height:1000},{top:800,height:1000}]},page:async i=>({i}),release(){}};};
- w.URL.createObjectURL=()=>"blob:synthetic-mixed-receipt";w.ReceiptScanner.fingerprint=async()=>"synthetic-mixed-receipt";w.ReceiptScanner.base64=async photo=>'image-'+photo.i;w.TextDecoder=TextDecoder;w.eval('loadScript=async()=>{}');
+ w.URL.createObjectURL=()=>"blob:synthetic-mixed-receipt";w.ReceiptScanner.fingerprint=async()=>"synthetic-mixed-receipt";w.TextDecoder=TextDecoder;w.eval('loadScript=async()=>{}');
  w.Tesseract={createWorker:async()=>({setParameters:async()=>{},recognize:async()=>{recognized++;return {data:{text:'TEST BRAND SOAP $3.00\nTOTAL $7.00'}};},terminate:async()=>{}})};
- const original=w.fetch;w.fetch=async(url,options)=>{if(url==='/api/secure/receipt-read'){const body=JSON.parse(options.body);assert.equal(body.productLabels,true);return body.image==='image-0'?new Response(JSON.stringify({lines:['TEST BRAND RICE 2KG $4.00'],labels:[{line:0,name:'Rice',section:'pantry'}]}),{headers:{'content-type':'application/json'}}):new Response(JSON.stringify({code:'AI_UNAVAILABLE',error:'Synthetic unavailable'}),{status:503,headers:{'content-type':'application/json'}});}return original(url,options);};
+ const original=w.fetch;w.fetch=async(url,options)=>{if(url==='/api/secure/receipt-read'){assert.equal(options.headers['content-type'],'image/jpeg');const body=JSON.parse(options.headers['x-ourhouse-receipt']);assert.equal(body.productLabels,true);return options.body.i===0?new Response(JSON.stringify({lines:['TEST BRAND RICE 2KG $4.00'],labels:[{line:0,name:'Rice',section:'pantry'}]}),{headers:{'content-type':'application/json'}}):new Response(JSON.stringify({code:'AI_UNAVAILABLE',error:'Synthetic unavailable'}),{status:503,headers:{'content-type':'application/json'}});}return original(url,options);};
  await w.openReceiptScan({target:{files:[{}],value:''}});
  assert.equal(prepared,1);assert.equal(recognized,1);assert.equal(w.document.querySelectorAll('#scanReviewList .family-receipt-row').length,2);assert.equal(w.document.querySelector('[aria-label="Product 1"]').value,'Rice');assert.equal(w.document.querySelector('[aria-label="Section 1"]').value,'kitchen');assert.equal(w.document.querySelector('[aria-label="Section 2"]').value,'household');assert.match(w.document.getElementById('scanReceiptDetails').textContent,/Completed AI sections were kept/);assert.match(w.document.getElementById('scanReceiptDetails').textContent,/AI and on-device/);assert.equal(w.document.querySelectorAll('#scanReviewList input[type=checkbox]:checked').length,0);
  w.eval('saveLocal=()=>{}');const source=w.eval('scanReview');assert.equal(source[0].receiptName,'TEST BRAND RICE');assert.equal(w.addItemsToPantry([source[0]]).added,1);assert.equal(w.addItemsToPantry([source[0]]).skipped,1);

@@ -1,9 +1,13 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { documentFrom } from '../receipts/document.mjs';
-import { isReceiptNameCorrection, reviewedReceiptNames, validateReceiptNameCorrections } from '../receipts/name-review.mjs';
+import { documentFrom as readDocument } from '../receipts/document.mjs';
+import { reviewReceiptDocument } from '../receipts/label-document.mjs';
+import { isReceiptNameCorrection, reviewedReceiptNames, validateReceiptNameCorrections } from '../receipts/name-evidence.mjs';
 import { secondReadReceiptNames } from '../receipts/name-selector.mjs';
+import { readReceiptLabels } from '../receipts/glyph-reader.mjs';
 import { receiptReaderPins } from '../scripts/prepare-deployment.mjs';
+
+const documentFrom = (...args) => reviewReceiptDocument(readDocument,...args);
 
 const area = (text, x, y, width) => [text, .96, [[x, y], [x + width, y], [x + width, y + 10], [x, y + 10]]];
 
@@ -24,9 +28,11 @@ test('production binds both configured receipt readers to their verified service
   assert.throws(()=>receiptReaderPins([primaryBinding,{...nameBinding,binding:'RECEIPT_OCR_SECONDARY'}],primary),/unverified alternate/);
 });
 
-test('only a single Latin letter edit can update a product region', () => {
+test('a name edit preserves token boundaries and requires glyph evidence for two changes', () => {
   assert.equal(isReceiptNameCorrection('FICTIONAL LETTVCE RICE 510G', 'FICTIONAL LETTUCE RICE 510G'), true);
   assert.equal(isReceiptNameCorrection('FRSH OAT FLOUR', 'FRESH OAT FLOUR'), true);
+  assert.equal(isReceiptNameCorrection('BREAD RIS3 360G', 'BREAD RISE 360G'), true);
+  assert.equal(isReceiptNameCorrection('B1O LETTVCE RICE', 'BIO LETTUCE RICE'), true);
   for (const label of ['FICTIONAL LETTUCE RICE 610G', 'FICTIONAL LETTUCE RICE $510G', 'FICTIONAL LETTUCE 510G',
     'FICTIONAL LETTUCE RISE 510G', 'FICTIONAL LETTVCE RICE 510G', 'FICTIONAL LETTU CE RICE 510G']) {
     assert.equal(isReceiptNameCorrection('FICTIONAL LETTVCE RICE 510G', label), false);
@@ -52,11 +58,44 @@ test('app review can show a corrected name while preserving the printed source a
   assert.equal(review.items[0].receiptName, 'FICTIONAL LETTUCE RICE');
   assert.equal(review.items[0].ocrName, name);
   assert.equal(review.items[0].nameSource, 'second-read');
+  assert.equal(review.items[0].revisedLine, 'FICTIONAL LETTUCE RICE 510G 2.37');
   assert.deepEqual(review.ocr, base.ocr);
   assert.deepEqual(review.items[1], base.items[1]);
   for (const field of ['raw', 'qty', 'unit', 'amount', 'section', 'pick']) {
     assert.equal(review.items[0][field], base.items[0][field]);
   }
+});
+
+test('independently read glyph repairs preserve raw text, amounts and pack sizes', () => {
+  const label='BROWN R1CE FLOUR 2KG';
+  const page={section:{top:0},regions:[area(label,10,10,120),area('6.91',190,10,35)],lines:[label+' 6.91'],
+    nameCorrections:[[0,'BROWN RICE FLOUR 2KG']]};
+  const draft=documentFrom([page],{},{ai:true});
+  const row=draft.items[0];
+  assert.equal(row.receiptName,'BROWN RICE FLOUR');
+  assert.equal(row.ocrName,'BROWN R1CE FLOUR');
+  assert.equal(row.packSize,2);
+  assert.equal(row.amount,'6.91');
+  assert.equal(row.raw,label+' 6.91');
+  assert.equal(draft.ocr.text,label+' 6.91');
+});
+
+test('legacy and glyph review share one bounded recognition request', async () => {
+  const regions=[area('FRESH LETTVCE',10,10,115),area('BROWN R1CE FLOUR 2KG',10,30,120),area('6.91',190,30,35)];
+  const jpeg=new Uint8Array([255,216,255,217]);
+  const calls=[];
+  const service={async fetch(url,init){
+    calls.push({url,init});
+    const quads=JSON.parse(init.headers['x-receipt-quads']);
+    const readings=quads.map(quad=>quad[0][1]===10?['FRESH LETTUCE',.98]:['BROWN RICE FLOUR 2KG',.98]);
+    return Response.json({readings});
+  }};
+  const results=await readReceiptLabels(service,regions,jpeg,1);
+  assert.equal(calls.length,1);
+  assert.equal(calls[0].init.body,jpeg);
+  assert.deepEqual(new Map(results),new Map([[0,'FRESH LETTUCE'],[1,'BROWN RICE FLOUR 2KG']]));
+  service.fetch=async()=>Response.json({readings:[['BROWN RICE FLOUR 3KG',.99]]});
+  assert.deepEqual(await readReceiptLabels(service,[regions[1]],jpeg,1),[]);
 });
 
 test('name review rejects a changed amount, quantity, category, exclusion or row order', () => {
@@ -72,8 +111,10 @@ test('name review rejects a changed amount, quantity, category, exclusion or row
 
 test('a clear receipt skips the optional reader completely', async () => {
   const rows=[area('FRESH CABBAGE',10,10,115),area('4.91',210,10,32)];
-  const service={fetch:async()=>assert.fail('A clear receipt must use only the primary reader')};
+  let requests=0;
+  const service={fetch:async()=>{requests++;return new Response(null,{status:503});}};
   assert.deepEqual(await secondReadReceiptNames(service,rows,new Uint8Array(),0),[]);
+  assert.equal(requests,0,'a clear receipt must use only the primary reader');
 });
 
 test('an uncertain name sends only the JPEG and bounded coordinates to the optional reader', async () => {
