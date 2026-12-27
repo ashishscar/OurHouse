@@ -4,6 +4,7 @@ import {digest} from '../lib/cloud-store.mjs';
 import {parseReceipt} from './parser.mjs';
 import {validateReceiptNameCorrections} from './name-evidence.mjs';
 import {readReceiptLabels} from './glyph-reader.mjs';
+import {validatedNameVotes} from './name-votes.mjs';
 export const RECEIPT_MODEL='@cf/google/gemma-4-26b-a4b-it';
 export const RECEIPT_CONSENT='cloudflare-receipt-ai-v1';
 export const MAX_RECEIPT_JPEG_BYTES=1050000;
@@ -50,7 +51,8 @@ function privateTranscript(text,band){
  });
  if(!regions.length&&Array.isArray(value.lines)&&!value.lines.length)return {lines:[],regions};
  const nameCorrections=validateReceiptNameCorrections(regions,value.nameCorrections);
- return {...validateTranscription({lines:value.lines}),regions,...(nameCorrections.length?{nameCorrections}:{})};
+ const nameVotes=validatedNameVotes(regions,value.nameVotes);
+ return {...validateTranscription({lines:value.lines}),regions,nameVotes,...(nameCorrections.length?{nameCorrections}:{})};
 }
 function validateImage(body){
  if(body.consent!==RECEIPT_CONSENT)throw new AppError('Choose receipt AI before sending a photo to Cloudflare.',403,'AI_CONSENT');
@@ -114,10 +116,13 @@ export async function readReceiptSection(store,user,env,body){
      method:'POST',headers,body:jpeg,
      redirect:'manual',signal:AbortSignal.timeout(39000)
     });
-    const result=privateTranscript(transcript,band);
+    const {nameVotes,...result}=privateTranscript(transcript,band);
     if(!labeled)delete result.labels;
     if(labeled&&band&&!result.nameCorrections?.length&&Date.now()-started<38600){
-     const nameCorrections=await readReceiptLabels(env.RECEIPT_NAME_READER,result.regions,jpeg,lane,frame);
+     // Dense item-number columns already ground the purchase names. Keep
+     // their baseline OCR batch and use votes only on less structured labels.
+     const codedItems=result.lines.filter(line=>/^\s*\d{5,12}\s+\p{Script=Latin}/u.test(line)).length;
+     const nameCorrections=await readReceiptLabels(env.RECEIPT_NAME_READER,result.regions,jpeg,lane,frame,codedItems<8?nameVotes:undefined);
      if(nameCorrections.length)result.nameCorrections=nameCorrections;
     }
     return result;

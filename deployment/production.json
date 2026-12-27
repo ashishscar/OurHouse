@@ -44,11 +44,11 @@
     },
     {
       "binding": "RECEIPT_OCR",
-      "service": "ourhouse-ocr-reader-f52cd3bf0493"
+      "service": "ourhouse-ocr-reader-b9256d80c6d2"
     },
     {
       "binding": "RECEIPT_NAME_READER",
-      "service": "ourhouse-name-stage-dee2f63d29a4"
+      "service": "ourhouse-name-stage-eba74b437f28"
     }
   ],
   "ai": {

@@ -1,7 +1,9 @@
 import {receiptGlyphEdit, receiptWordBoundary, validateReceiptNameCorrections} from './name-evidence.mjs';
 import {secondReadReceiptNames} from './name-selector.mjs';
+import {confirmedNameVote} from './name-votes.mjs';
 
 const MAX_REGIONS=4;
+const EXTRA_REGIONS=2;
 const tokenPattern=/[\p{Script=Latin}\d]+/gu;
 const letter=/\p{Script=Latin}/u;
 const wordPattern=/^\p{Script=Latin}+$/u;
@@ -84,7 +86,34 @@ export function receiptNameCrop(quad,frame) {
   });
 }
 
-export async function readReceiptLabels(service,regions,jpeg,lane,frame) {
+async function nameReadings(service,init,quads) {
+  const headers={...init.headers,'x-receipt-quads':JSON.stringify(quads)};
+  const response=await service.fetch('https://receipt-secondary.internal/recognize',{...init,headers});
+  if(!response.ok){
+    void response.body?.cancel().catch(()=>{});
+    return null;
+  }
+  const text=await response.text();
+  if(text.length>2048)return null;
+  const {readings}=JSON.parse(text);
+  return Array.isArray(readings)&&readings.length===quads.length?readings:null;
+}
+
+async function focusedNameReadings(service,init,quads) {
+  if(!quads.length)return [];
+  const controller=new AbortController();
+  const options={...init,signal:AbortSignal.any([init.signal,controller.signal]),
+    headers:{...init.headers,'x-reader-lane':String(Number(init.headers['x-reader-lane'])+2)}};
+  let timer;
+  try{
+    const deadline=new Promise(resolve=>{
+      timer=setTimeout(()=>{resolve([]);controller.abort();},950);
+    });
+    return await Promise.race([nameReadings(service,options,quads),deadline])||[];
+  }catch{return [];}finally{clearTimeout(timer);}
+}
+
+export async function readReceiptLabels(service,regions,jpeg,lane,frame,votes=[]) {
   if(!service?.fetch||!regions?.length)return [];
   const candidates=glyphRegions(regions);
   const mixed=candidates.filter(({rank})=>rank===0).map(({index})=>index);
@@ -98,22 +127,47 @@ export async function readReceiptLabels(service,regions,jpeg,lane,frame) {
     const padded=candidates.filter(({index,rank})=>rank===1&&!tight.includes(index)||
       frame&&tight.includes(index));
     const selection=[...tight.map(index=>({index,wide:false})), ...padded.map(({index})=>({index,wide:true}))].slice(0,MAX_REGIONS);
+    const voteRegions=new Set(votes.map(([index])=>index));
+    for(const index of voteRegions){
+      if(!frame||selection.length>=MAX_REGIONS)break;
+      const seen=selection.filter(crop=>crop.index===index);
+      if(!seen.length&&selection.length<=MAX_REGIONS-2)selection.push({index,wide:false},{index,wide:true});
+      else if(seen.length===1)selection.push({index,wide:!seen[0].wide});
+    }
     const quads=selection.map(({index,wide})=>wide?receiptNameCrop(regions[index][2],frame):regions[index][2]);
-    const request={...init,headers:{...init.headers,'x-receipt-quads':JSON.stringify(quads)}};
-    const response=await service.fetch('https://receipt-secondary.internal/recognize',request);
-    if(!response.ok)return response;
-    const text=await response.text();
-    if(text.length>2048)return new Response(null,{status:502});
-    const {readings}=JSON.parse(text);
-    if(!Array.isArray(readings)||readings.length!==selection.length)return new Response(null,{status:502});
+    const focus=[...new Set(votes.filter(([index,,,top,alternative])=>top<=.68&&alternative>=.30&&
+      !selection.some(crop=>crop.index===index)).map(([index])=>index))].slice(0,EXTRA_REGIONS);
+    // Keep the existing reads on their normal lanes. The extra evidence has
+    // its own lanes and can expire without cancelling those readings.
+    const baseline=nameReadings(service,init,quads);
+    const extra=focusedNameReadings(service,init,focus.map(index=>regions[index][2]));
+    const readings=await baseline;
+    if(!readings)return new Response(null,{status:502});
     const replacements=new Map();
     for(const [j,{index}] of selection.entries()){
       if(replacements.has(index))continue;
       const label=glyphText(regions[index][0],readings[j]);
       if(label)replacements.set(index,label);
     }
-    glyphs=validateReceiptNameCorrections(regions,[...replacements]);
-    return Response.json({readings:first.map(i=>readings[tight.indexOf(i)])});
+    const added=await extra;
+    for(const index of voteRegions){
+      if(replacements.has(index))continue;
+      const observations=[];
+      const seenQuads=new Set();
+      for(const [j,crop] of selection.entries()){
+        if(crop.index!==index)continue;
+        const key=JSON.stringify(quads[j]);
+        if(seenQuads.has(key))continue;
+        seenQuads.add(key);
+        observations.push(readings[j]);
+      }
+      if(focus.includes(index))observations.push(added[focus.indexOf(index)]);
+      if(!observations.length)continue;
+      const label=confirmedNameVote(regions[index][0],votes.filter(hint=>hint[0]===index),observations);
+      if(label)replacements.set(index,label);
+    }
+    glyphs=validateReceiptNameCorrections(regions,[...replacements].slice(0,MAX_REGIONS));
+    return Response.json({readings:first.map(i=>readings[selection.findIndex(crop=>crop.index===i&&!crop.wide)]||['',0])});
   };
   const legacy=await secondReadReceiptNames({fetch(_url,init){
     requested=true;
