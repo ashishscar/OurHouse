@@ -30,6 +30,17 @@ export function receiptWordBoundary(first, second) {
     second.slice(0, mismatch) + second.slice(mismatch + 1) === first;
 }
 
+function confirmedDigitShape(first, second) {
+  return first.length===second.length&&first.length>=4&&/\p{Script=Latin}/u.test(first)&&
+    letters.test(second)&&first.toUpperCase().replace(/8/g,'E')===second.toUpperCase()&&first.includes('8');
+}
+
+function replacesShortWord(first, second) {
+  const before=first.split(words),after=second.split(words);
+  return before.length===after.length&&before.some((word,i)=>i%2===1&&word!==after[i]&&word.length===3&&after[i].length===3&&
+    letters.test(word)&&letters.test(after[i]));
+}
+
 export function isReceiptNameCorrection(first, second) {
   if (typeof first !== 'string' || typeof second !== 'string') return false;
   first = first.normalize('NFC');
@@ -41,8 +52,9 @@ export function isReceiptNameCorrection(first, second) {
   for (const [i, part] of a.entries()) {
     if (part === b[i]) continue;
     if (i % 2 === 0 || ++changed > 2) return false;
-    const optical = receiptGlyphEdit(part, b[i]);
-    if (!optical && !(letters.test(part) && letters.test(b[i]) && part.length >= 4 && b[i].length >= 4 &&
+    const optical = receiptGlyphEdit(part, b[i]) || confirmedDigitShape(part,b[i]);
+    const short = part.length===3&&b[i].length===3;
+    if (!optical && !(letters.test(part) && letters.test(b[i]) && (short || part.length >= 4 && b[i].length >= 4) &&
         oneLetterEdit(part, b[i]))) return false;
     strong ||= optical;
   }
@@ -76,7 +88,8 @@ export function reviewedReceiptNames(original, candidate) {
     .every(key => identityFields.has(key) || a[key] === b[key]);
   return original.map((item, i) => {
     const next = candidate[i];
-    if (!sameFields(item, next) || !isReceiptNameCorrection(item.raw, next.raw)) return item;
+    if (!sameFields(item, next) || !isReceiptNameCorrection(item.raw, next.raw)||
+        item.name!==next.name&&replacesShortWord(item.raw,next.raw)) return item;
     return {...item, name: next.name, receiptName: next.receiptName,
       ocrName: item.ocrName || item.receiptName, nameSource: 'second-read', revisedLine: next.raw};
   });

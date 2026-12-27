@@ -5,6 +5,7 @@ import { reviewReceiptDocument } from '../receipts/label-document.mjs';
 import { isReceiptNameCorrection, reviewedReceiptNames, validateReceiptNameCorrections } from '../receipts/name-evidence.mjs';
 import { secondReadReceiptNames } from '../receipts/name-selector.mjs';
 import { readReceiptLabels, receiptNameCrop } from '../receipts/glyph-reader.mjs';
+import { collectNameVotes, validatedNameVotes } from '../receipts/name-votes.mjs';
 import { receiptReaderPins } from '../scripts/prepare-deployment.mjs';
 
 const documentFrom = (...args) => reviewReceiptDocument(readDocument,...args);
@@ -102,6 +103,58 @@ test('legacy and glyph review share one bounded recognition request', async () =
   assert.deepEqual(await readReceiptLabels(service,[area('SAMPLE T1SSUE PAPER TOWELS',10,10,135)],jpeg,1),[]);
 });
 
+test('a weak primary character needs independent confirmation and keeps the existing crops', async context => {
+  const mixed=['A1MOND MILK','BROWN R1CE','0ATS FLOUR','B1SCUIT'];
+  const target='Sample Marlow Oats 2KG';
+  const regions=[...mixed,target].map((label,index)=>area(label,10,10+15*index,130));
+  const position=target.indexOf('M');
+  const supplied=collectNameVotes(regions,regions.map((_,i)=>i===4?[[position,.55,[['N',.43]]]]:[]));
+  assert.equal(supplied.length,1);
+  assert.deepEqual(validatedNameVotes(regions,[[4,position,'D',.55,.43],[4,position,'N',.55,2]]),[]);
+  const calls=[];
+  const service={async fetch(_url,request){
+    const crops=JSON.parse(request.headers['x-receipt-quads']);
+    calls.push({lane:request.headers['x-reader-lane'],crops});
+    return Response.json({readings:crops.map(quad=>{
+      const index=Math.round((quad[0][1]-10)/15);
+      return [index===4?'Sample Narlow Oats 2KG':regions[index][0],.99];
+    })});
+  }};
+  const frame={width:160,height:120};
+  const base=await readReceiptLabels(service,regions,new Uint8Array(),0,frame);
+  const revised=await readReceiptLabels(service,regions,new Uint8Array(),0,frame,supplied);
+  assert.equal(calls.length,3);
+  assert.deepEqual(calls[0],calls[1]);
+  assert.equal(calls[2].lane,'2');
+  assert.deepEqual(calls[2].crops,[regions[4][2]]);
+  assert.deepEqual(base,[]);
+  assert.deepEqual(revised,[[4,'Sample Narlow Oats 2KG']]);
+
+  context.mock.timers.enable({apis:['setTimeout']});
+  const completed=service.fetch;
+  let focusSignal;
+  service.fetch=(_url,request)=>{
+    if(request.headers['x-reader-lane']==='2'){
+      focusSignal=request.signal;
+      return new Promise(()=>{});
+    }
+    const crops=JSON.parse(request.headers['x-receipt-quads']);
+    if(!crops.some(quad=>quad[0][1]===10))return completed(_url,request);
+    return Promise.resolve(Response.json({readings:crops.map(quad=>{
+      const index=Math.round((quad[0][1]-10)/15);
+      return [index===0?'ALMOND MILK':regions[index][0],.99];
+    })}));
+  };
+  const fallback=readReceiptLabels(service,regions,new Uint8Array(),0,frame,supplied);
+  await Promise.resolve();
+  assert.ok(focusSignal);
+
+  context.mock.timers.tick(950);
+  assert.equal(focusSignal.aborted,true);
+  assert.deepEqual(await fallback,[[0,'ALMOND MILK']]);
+
+});
+
 test('name review rejects a changed amount, quantity, category, exclusion or row order', () => {
   const a={name:'LETTvCE RICE',receiptName:'LETTvCE RICE',raw:'LETTvCE RICE 1.28',qty:2,amount:'1.28',section:'kitchen'};
   const b={...a,name:'LETTuCE RICE',receiptName:'LETTuCE RICE',raw:'LETTuCE RICE 1.28'};
@@ -114,6 +167,10 @@ test('name review rejects a changed amount, quantity, category, exclusion or row
   assert.deepEqual(reviewedReceiptNames([a,other],[b,{...other,amount:'8.31'}]),[
     {...a,name:b.name,receiptName:b.receiptName,ocrName:a.receiptName,nameSource:'second-read',revisedLine:b.raw},other
   ]);
+  const short={...a,name:'Fruit drink',receiptName:'DRINK ABC',raw:'DRINK ABC 1.28'};
+  const revised={...short,receiptName:'DRINK ACC',raw:'DRINK ACC 1.28'};
+  assert.equal(reviewedReceiptNames([short],[revised])[0].receiptName,'DRINK ACC');
+  assert.deepEqual(reviewedReceiptNames([short],[{...revised,name:'Different fruit drink'}]),[short]);
 });
 
 test('secondary OCR can restore a word boundary and collapse a duplicated glyph without changing amounts', async () => {

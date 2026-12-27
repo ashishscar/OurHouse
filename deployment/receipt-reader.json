@@ -1,8 +1,8 @@
 {
-  "service": "ourhouse-ocr-reader-f52cd3bf0493",
-  "version": "9be57c17-fef2-4d1b-8fdc-e3e164306006",
+  "service": "ourhouse-ocr-reader-b9256d80c6d2",
+  "version": "c276c9ff-ade3-44de-9ab0-0bf243f12a04",
   "nameReview": {
-    "service": "ourhouse-name-stage-dee2f63d29a4",
-    "version": "f456abcc-f7ba-4326-b690-5e5109f34e6a"
+    "service": "ourhouse-name-stage-eba74b437f28",
+    "version": "844c0e39-3115-4cbd-8526-2a4c4fa1e806"
   }
 }

@@ -141,6 +141,26 @@ test('private OCR receives only JPEG bytes after consent and returns validated d
  assert.equal(state.ai,0);
 });
 
+test('receipt character votes stay private and dense item codes keep the normal reread budget',async()=>{
+ const {store,env}=setup();
+ const names=['SAMPLE R1CE','SAMPLE F1NE RICE','SAMPLE M1LK','SAMPLE C0RN','Sample Marlow Oats'];
+ const regions=names.map((label,i)=>[label,.95,[[i,0],[i+12,0],[i+12,8],[i,8]]]);
+ const vote=[4,names[4].indexOf('M'),'N',.55,.43];
+ const batches=[];
+ env.RECEIPT_OCR={fetch:async()=>Response.json({
+  lines:Array.from({length:8},(_,i)=>`${500000+i} ${names[i%names.length]} 3.99`),regions,nameVotes:[vote]
+ })};
+ env.RECEIPT_NAME_READER={async fetch(_url,init){
+  const crops=JSON.parse(init.headers['x-receipt-quads']);
+  batches.push(crops.length);
+  assert.deepEqual(Object.keys(init.headers).sort(),['content-type','x-reader-lane','x-receipt-quads']);
+  return Response.json({readings:crops.map(()=>['',0])});
+ }};
+ const result=await readReceiptSection(store,'editor',env,{...body,band:[0,10],productLabels:true});
+ assert.deepEqual(batches,[4]);
+ assert.equal(result.nameVotes,undefined);
+});
+
 test('private OCR errors and role changes withhold the transcript',async()=>{
  for(const scenario of ['role','invalid','unavailable']){
   const {state,store,env}=setup();
