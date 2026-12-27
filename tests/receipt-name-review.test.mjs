@@ -4,7 +4,7 @@ import { documentFrom as readDocument } from '../receipts/document.mjs';
 import { reviewReceiptDocument } from '../receipts/label-document.mjs';
 import { isReceiptNameCorrection, reviewedReceiptNames, validateReceiptNameCorrections } from '../receipts/name-evidence.mjs';
 import { secondReadReceiptNames } from '../receipts/name-selector.mjs';
-import { readReceiptLabels } from '../receipts/glyph-reader.mjs';
+import { readReceiptLabels, receiptNameCrop } from '../receipts/glyph-reader.mjs';
 import { receiptReaderPins } from '../scripts/prepare-deployment.mjs';
 
 const documentFrom = (...args) => reviewReceiptDocument(readDocument,...args);
@@ -95,7 +95,9 @@ test('legacy and glyph review share one bounded recognition request', async () =
   assert.equal(calls[0].init.body,jpeg);
   assert.deepEqual(new Map(results),new Map([[0,'FRESH LETTUCE'],[1,'BROWN RICE FLOUR 2KG']]));
   service.fetch=async()=>Response.json({readings:[['BROWN RICE FLOUR 3KG',.99]]});
-  assert.deepEqual(await readReceiptLabels(service,[regions[1]],jpeg,1),[]);
+  assert.deepEqual(await readReceiptLabels(service,[regions[1]],jpeg,1),[[0,'BROWN RICE FLOUR 2KG']]);
+  service.fetch=async()=>Response.json({readings:[['Emberline OAT FLOUR',.99]]});
+  assert.deepEqual(await readReceiptLabels(service,[area('Emberl1ne OAT FLOUR',10,10,135)],jpeg,1),[[0,'Emberline OAT FLOUR']]);
 });
 
 test('name review rejects a changed amount, quantity, category, exclusion or row order', () => {
@@ -107,8 +109,31 @@ test('name review rejects a changed amount, quantity, category, exclusion or row
     assert.deepEqual(reviewedReceiptNames([a],[{...b,...change}]),[a]);
   }
   assert.deepEqual(reviewedReceiptNames([a,other],[other,b]),[a,other]);
+  assert.deepEqual(reviewedReceiptNames([a,other],[b,{...other,amount:'8.31'}]),[
+    {...a,name:b.name,receiptName:b.receiptName,ocrName:a.receiptName,nameSource:'second-read',revisedLine:b.raw},other
+  ]);
 });
 
+test('secondary OCR can restore a word boundary and collapse a duplicated glyph without changing amounts', async () => {
+  const merged=area('Midnightmarket',10,10,115),duplicate=area('SAMPLE FRO0ZEN PEAS 4.91',10,30,120);
+  const service={async fetch(_url,init){
+    const readings=JSON.parse(init.headers['x-receipt-quads']).map(quad=>quad[0][1]===10?
+      ['Midnight market',.98]:['SAMPLE FROZEN PEAS 4.91',.98]);
+    return Response.json({readings});
+  }};
+  const result=await readReceiptLabels(service,[merged,duplicate],new Uint8Array(),0);
+  assert.deepEqual(new Map(result),new Map([[1,'SAMPLE FROZEN PEAS 4.91'],[0,'Midnight market']]));
+  assert.equal(isReceiptNameCorrection('MIDNIGHTMARKET 4.91','MIDNIGHT MARKET 3.91'),false);
+});
+
+test('a name crop leaves room for clipped characters and stays within the JPEG', () => {
+  const [, , quad]=area('SAMPLE',1,1,80);
+  const frame={width:82,height:25};
+  const [a,b,c,d]=receiptNameCrop(quad,frame);
+  assert.deepEqual([a,b],[[0,0],[81,0]]);
+  assert.ok(c[1]>11&&d[1]>11);
+  assert.ok([a,b,c,d].every(([x,y])=>x>=0&&x<frame.width&&y>=0&&y<frame.height));
+});
 test('a clear receipt skips the optional reader completely', async () => {
   const rows=[area('FRESH CABBAGE',10,10,115),area('4.91',210,10,32)];
   let requests=0;

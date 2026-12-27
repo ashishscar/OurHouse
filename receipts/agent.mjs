@@ -57,10 +57,11 @@ function validateImage(body){
  const image=body.image;
  const bytes=Buffer.isBuffer(image)?image:typeof image==='string'&&image.length<=1400000&&/^\/9j\/[A-Za-z0-9+/]*={0,2}$/.test(image)?Buffer.from(image,'base64'):null;
  if(!bytes||bytes.length<4||bytes.length>MAX_RECEIPT_JPEG_BYTES||bytes[0]!==255||bytes[1]!==216)throw new AppError('Choose a smaller JPEG receipt section.',413,'AI_IMAGE');
- let pixels=0;
- for(let i=2;i+8<bytes.length;){if(bytes[i++]!==255)continue;let marker=bytes[i++];while(marker===255)marker=bytes[i++];if(marker===217||marker===218)break;const n=bytes.readUInt16BE(i);if(n<2||i+n>bytes.length)break;if([192,193,194].includes(marker)){pixels=bytes.readUInt16BE(i+3)*bytes.readUInt16BE(i+5);break;}i+=n;}
+ let width=0,height=0;
+ for(let i=2;i+8<bytes.length;){if(bytes[i++]!==255)continue;let marker=bytes[i++];while(marker===255)marker=bytes[i++];if(marker===217||marker===218)break;const n=bytes.readUInt16BE(i);if(n<2||i+n>bytes.length)break;if([192,193,194].includes(marker)){height=bytes.readUInt16BE(i+3);width=bytes.readUInt16BE(i+5);break;}i+=n;}
+ const pixels=width*height;
  if(!pixels||pixels>4000000)throw new AppError('This receipt section is too large or invalid.',413,'AI_IMAGE');
- return bytes;
+ return {jpeg:bytes,frame:{width,height}};
 }
 async function budget(store,scope,max){
  const day=Math.floor(Date.now()/86400000),row=await store.one('INSERT INTO receipt_ai_budget(scope,day,calls) VALUES(?,?,1) ON CONFLICT(scope) DO UPDATE SET day=excluded.day,calls=CASE WHEN receipt_ai_budget.day=excluded.day THEN receipt_ai_budget.calls+1 ELSE 1 END RETURNING calls',digest('receipt-ai:'+scope),day);
@@ -88,7 +89,7 @@ export async function readReceiptSection(store,user,env,body){
  const membership=await store.membership(user);
  if(!['admin','editor'].includes(membership.role))throw new AppError('Member access is required to scan receipts.',403,'ACCESS');
  if(body.house!==membership.house)throw new AppError('Your household changed. Scan the receipt again.',409,'STALE_CONTEXT');
- const jpeg=validateImage(body);
+ const {jpeg,frame}=validateImage(body);
  const privateReader=env.RECEIPT_OCR;
  const band=privateReader?.fetch?readerBand(body.band):null;
  const lane=privateReader?.fetch?body.readerLane:undefined;
@@ -116,7 +117,7 @@ export async function readReceiptSection(store,user,env,body){
     const result=privateTranscript(transcript,band);
     if(!labeled)delete result.labels;
     if(labeled&&band&&!result.nameCorrections?.length&&Date.now()-started<38600){
-     const nameCorrections=await readReceiptLabels(env.RECEIPT_NAME_READER,result.regions,jpeg,lane);
+     const nameCorrections=await readReceiptLabels(env.RECEIPT_NAME_READER,result.regions,jpeg,lane,frame);
      if(nameCorrections.length)result.nameCorrections=nameCorrections;
     }
     return result;
