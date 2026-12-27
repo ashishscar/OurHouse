@@ -1,5 +1,4 @@
 import {oneLetterEdit} from './name-review.mjs';
-export {oneLetterEdit};
 
 const MAX_ALTERNATIVES = 4;
 const words = /([\p{Script=Latin}\d]+)/u;
@@ -8,16 +7,35 @@ const glyphs = {0:'O', 1:'IL', 2:'Z', 3:'E', 5:'S', 6:'G', 8:'B'};
 
 export function receiptGlyphEdit(first, second) {
   const a=first.toUpperCase(),b=second.toUpperCase();
-  if (first.length !== second.length || second.length < 2 || !letters.test(second) ||
+  if (second.length < 2 || !letters.test(second) ||
       !/\p{Script=Latin}/u.test(first) || a===b) return false;
+  if(a.length===b.length+1&&b.length>=4){
+    return Array.from(a).some((value,i)=>glyphs[value]&&
+      (glyphs[value].includes(a[i-1]||' ')||glyphs[value].includes(a[i+1]||' '))&&
+      a.slice(0,i)+a.slice(i+1)===b);
+  }
+  if(a.length!==b.length)return false;
   return [...a].every((value, index) =>
     value === b[index] || glyphs[value]?.includes(b[index])
   );
 }
 
+export function receiptWordBoundary(first, second) {
+  if (first.length > second.length) return receiptWordBoundary(second, first);
+  if (second.length !== first.length + 1) return false;
+  const mismatch = [...first].findIndex((letter, i) => letter !== second[i]);
+  return mismatch >= 3 && second[mismatch] === ' ' &&
+    /^\p{Script=Latin}{3}$/u.test(second.slice(mismatch - 3, mismatch)) &&
+    /^\p{Script=Latin}{3}$/u.test(second.slice(mismatch + 1, mismatch + 4)) &&
+    second.slice(0, mismatch) + second.slice(mismatch + 1) === first;
+}
+
 export function isReceiptNameCorrection(first, second) {
   if (typeof first !== 'string' || typeof second !== 'string') return false;
-  const a = first.normalize('NFC').split(words), b = second.normalize('NFC').split(words);
+  first = first.normalize('NFC');
+  second = second.normalize('NFC');
+  if (receiptWordBoundary(first, second)) return true;
+  const a = first.split(words), b = second.split(words);
   if (a.length !== b.length) return false;
   let changed = 0, strong = false;
   for (const [i, part] of a.entries()) {
@@ -56,10 +74,9 @@ export function reviewedReceiptNames(original, candidate) {
   // pricing, measurement, dietary checks, source or import identity.
   const sameFields = (a, b) => [...new Set([...Object.keys(a), ...Object.keys(b)])]
     .every(key => identityFields.has(key) || a[key] === b[key]);
-  if (!original.every((item, i) => sameFields(item, candidate[i]))) return original;
   return original.map((item, i) => {
     const next = candidate[i];
-    if (item.receiptName === next.receiptName || !isReceiptNameCorrection(item.raw, next.raw)) return item;
+    if (!sameFields(item, next) || !isReceiptNameCorrection(item.raw, next.raw)) return item;
     return {...item, name: next.name, receiptName: next.receiptName,
       ocrName: item.ocrName || item.receiptName, nameSource: 'second-read', revisedLine: next.raw};
   });
