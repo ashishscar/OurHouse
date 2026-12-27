@@ -98,6 +98,8 @@ test('legacy and glyph review share one bounded recognition request', async () =
   assert.deepEqual(await readReceiptLabels(service,[regions[1]],jpeg,1),[[0,'BROWN RICE FLOUR 2KG']]);
   service.fetch=async()=>Response.json({readings:[['Emberline OAT FLOUR',.99]]});
   assert.deepEqual(await readReceiptLabels(service,[area('Emberl1ne OAT FLOUR',10,10,135)],jpeg,1),[[0,'Emberline OAT FLOUR']]);
+  service.fetch=async()=>Response.json({readings:[['SAMPLE T1SSUE PAPER TDWELS',.99]]});
+  assert.deepEqual(await readReceiptLabels(service,[area('SAMPLE T1SSUE PAPER TOWELS',10,10,135)],jpeg,1),[]);
 });
 
 test('name review rejects a changed amount, quantity, category, exclusion or row order', () => {

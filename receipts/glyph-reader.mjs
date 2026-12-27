@@ -6,7 +6,6 @@ const tokenPattern=/[\p{Script=Latin}\d]+/gu;
 const letter=/\p{Script=Latin}/u;
 const wordPattern=/^\p{Script=Latin}+$/u;
 const mixedGlyph=/^(?=.*[0123568])(?=.*\p{Script=Latin})[\p{Script=Latin}0123568]{2,18}$/u;
-const lookAlikes=['CG','DOQ','EF','IL','MN','XZ'];
 
 function canReadGlyph(words,index) {
   const word=words[index];
@@ -21,20 +20,8 @@ function glyphRegions(regions) {
     const parts=label.match(tokenPattern)||[];
     if(parts.some((_,i)=>canReadGlyph(parts,i)))return [{index,rank:0,score}];
     if(parts.length===1&&parts[0].length>=13&&wordPattern.test(parts[0]))return [{index,rank:1,score}];
-    if(parts.length>=2&&parts.some(part=>part.length>=6&&wordPattern.test(part)))return [{index,rank:2,score}];
     return [];
   }).sort((a,b)=>a.rank-b.rank||a.score-b.score||a.index-b.index).slice(0,MAX_REGIONS);
-}
-
-function letterCorrection(original, replacement, confidenceGain) {
-  if(original.length<5||!wordPattern.test(original)||!wordPattern.test(replacement))return false;
-  if(replacement.length===original.length+1&&replacement.startsWith(original))return true;
-  if(replacement.length!==original.length)return false;
-  const mismatches=Array.from(original,(_,i)=>i).filter(i=>original[i]!==replacement[i]);
-  if(mismatches.length!==1)return false;
-  const i=mismatches[0],a=original[i],b=replacement[i];
-  return a.normalize('NFD')[0]===b.normalize('NFD')[0]&&confidenceGain>=0||
-    confidenceGain>=.015&&lookAlikes.some(group=>group.includes(a)&&group.includes(b));
 }
 
 function splitLabel(label, secondary) {
@@ -56,7 +43,7 @@ function letterCase(source,replacement) {
   return replacement;
 }
 
-function glyphText(label, primaryConfidence, result) {
+function glyphText(label, result) {
   if(!Array.isArray(result)||typeof result[0]!=='string'||result[0].length>180||!Number.isFinite(result[1])||result[1]<.91||result[1]>1)return '';
   const before=label.match(tokenPattern)||[],after=result[0].match(tokenPattern)||[];
   if(before.length!==after.length)return result[1]>=.96?splitLabel(label,result[0]):'';
@@ -75,9 +62,7 @@ function glyphText(label, primaryConfidence, result) {
         letterCase(word,observed);
       if(corrected){replacements.set(i,corrected);continue;}
     }
-    const corrected=anchor&&result[1]>=.97&&letterCorrection(source,observed,result[1]-primaryConfidence)?letterCase(word,observed):'';
-    if(corrected)replacements.set(i,corrected);
-    else unsupported=true;
+    unsupported=true;
   }
   if(!replacements.size||replacements.size>2||unsupported&&!anchor)return '';
   let index=0;
@@ -110,8 +95,8 @@ export async function readReceiptLabels(service,regions,jpeg,lane,frame) {
     // Keep the same tight crops for reads already used by the scanner. A
     // wider view can use a spare crop without displacing that evidence.
     const tight=[...new Set([...first,...mixed])].slice(0,MAX_REGIONS);
-    const padded=candidates.filter(({index,rank})=>rank!==0&&!tight.includes(index)||
-      frame&&rank<2&&tight.includes(index));
+    const padded=candidates.filter(({index,rank})=>rank===1&&!tight.includes(index)||
+      frame&&tight.includes(index));
     const selection=[...tight.map(index=>({index,wide:false})), ...padded.map(({index})=>({index,wide:true}))].slice(0,MAX_REGIONS);
     const quads=selection.map(({index,wide})=>wide?receiptNameCrop(regions[index][2],frame):regions[index][2]);
     const request={...init,headers:{...init.headers,'x-receipt-quads':JSON.stringify(quads)}};
@@ -124,7 +109,7 @@ export async function readReceiptLabels(service,regions,jpeg,lane,frame) {
     const replacements=new Map();
     for(const [j,{index}] of selection.entries()){
       if(replacements.has(index))continue;
-      const label=glyphText(regions[index][0],regions[index][1],readings[j]);
+      const label=glyphText(regions[index][0],readings[j]);
       if(label)replacements.set(index,label);
     }
     glyphs=validateReceiptNameCorrections(regions,[...replacements]);
@@ -134,7 +119,7 @@ export async function readReceiptLabels(service,regions,jpeg,lane,frame) {
     requested=true;
     return read(init,JSON.parse(init.headers['x-receipt-quads']));
   }},regions,jpeg,lane);
-  if(!requested&&candidates.some(({rank})=>rank<2)){
+  if(!requested&&candidates.length){
     const controller=new AbortController();
     let timer;
     try{
